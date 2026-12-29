@@ -27,6 +27,15 @@ enum Outside {
         return await answer(of: panel) == .OK ? panel.urls : []
     }
 
+    static func choosePicture() async -> URL? {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.answer("choosePicture").first }
+        #endif
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        return await answer(of: panel) == .OK ? panel.url : nil
+    }
+
     static func choosePlace(name: String, folder: URL) async -> URL? {
         #if DEBUG
         if Hidden.isOn { return Hidden.answer("choosePlace \(folder.appending(path: name).path)").first }

@@ -151,18 +151,6 @@ private struct Fields: View {
     let add: ([URL]) -> Void
     let remove: (URL) -> Void
 
-    private var styleText: Binding<String> {
-        Binding(
-            get: {
-                switch style {
-                case .listed(_, let last): last.name
-                case .typed(let text): text
-                case nil: ""
-                }
-            },
-            set: { style = $0.isEmpty ? nil : .typed($0) })
-    }
-
     var body: some View {
         Form {
             Section {
@@ -207,8 +195,7 @@ private struct Fields: View {
                     .accessibilityLabel("Request")
             }
             Section {
-                TextField(
-                    "Style", text: styleText, prompt: Text("Choose a style, describe one or leave it to your agent."))
+                StylePicker(style: $style)
             }
             Section {
                 ForEach(files, id: \.self) { file in
@@ -270,7 +257,7 @@ extension Shape {
 
 extension View {
     /// Says that something did not work and why.
-    fileprivate func alert(_ title: String, because reason: Binding<String?>) -> some View {
+    func alert(_ title: String, because reason: Binding<String?>) -> some View {
         alert(
             title, isPresented: Binding(get: { reason.wrappedValue != nil }, set: { if !$0 { reason.wrappedValue = nil } }),
             presenting: reason.wrappedValue

@@ -269,10 +269,15 @@ enum Hidden {
         else { return "error: no picture" }
         // `cacheDisplay` leaves out everything under the blur at the edge of a list, and does not know materials: the bar
         // is see-through in it and its text black. So the blur goes, the window's colour comes behind, and the text gets
-        // the colour its material gives it.
-        let blurs = views(in: view).filter { "\(type(of: $0))".contains("ScrollPocket") && !$0.isHidden }
-        blurs.forEach { $0.isHidden = true }
-        defer { blurs.forEach { $0.isHidden = false } }
+        // the colour its material gives it. It also draws the text of a field twice, once for the field and once for the
+        // label in it, which makes a hint as dark as typed text. So the label goes too.
+        let extra = views(in: view).filter {
+            let type = "\(type(of: $0))"
+            let isLabelOfField = type == "NSTextFieldSimpleLabel" && ($0.superview as? NSTextField)?.isEditable == true
+            return !$0.isHidden && (type.contains("ScrollPocket") || isLabelOfField)
+        }
+        extra.forEach { $0.isHidden = true }
+        defer { extra.forEach { $0.isHidden = false } }
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             view.cacheDisplay(in: view.bounds, to: drawn)
             NSGraphicsContext.saveGraphicsState()
