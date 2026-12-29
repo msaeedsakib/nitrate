@@ -17,9 +17,11 @@ enum Page: Hashable, Codable, Sendable {
 @MainActor @Observable
 final class AppModel {
     let places: Places
+    let library: Library
     var page = Page.allVideos
 
     init(places: Places) {
         self.places = places
+        library = Library(folder: places.videos)
     }
 }

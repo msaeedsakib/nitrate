@@ -312,7 +312,11 @@ enum Hidden {
             context.scaleBy(x: 1, y: -1)
             context.beginTransparencyLayer(in: CGRect(origin: .zero, size: frame.size), auxiliaryInfo: nil)
             layer.render(in: context)
+            // The colour can be see-through, and `cacheDisplay` has drawn the layer in black below.
             context.setBlendMode(.sourceIn)
+            context.setFillColor(behind.cgColor)
+            context.fill(CGRect(origin: .zero, size: frame.size))
+            context.setBlendMode(.sourceAtop)
             context.setFillColor(NSColor(srgbRed: color[0], green: color[1], blue: color[2], alpha: color[3]).cgColor)
             context.fill(CGRect(origin: .zero, size: frame.size))
             context.endTransparencyLayer()

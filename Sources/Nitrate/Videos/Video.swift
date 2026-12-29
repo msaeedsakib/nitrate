@@ -1,0 +1,91 @@
+import Foundation
+
+/// Who a video is for.
+enum Owner: Hashable, Codable, Sendable {
+    case other
+    /// The channel's ID on YouTube.
+    case channel(String)
+}
+
+enum Kind: String, Codable, Sendable {
+    case short, normal
+}
+
+enum Shape: String, Codable, Sendable {
+    case vertical, horizontal
+
+    var width: Int { self == .vertical ? 1080 : 1920 }
+    var height: Int { self == .vertical ? 1920 : 1080 }
+}
+
+enum Status: String, Codable, Sendable {
+    case notMade, ready, posted, saved
+}
+
+/// A look the agent is asked for.
+struct Style: Hashable, Codable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var line: String
+    /// The name of a file in `pictures/` in the app's data.
+    var picture: String?
+}
+
+/// The style of a video: one from the list, with how it last was, or typed text.
+enum StyleChoice: Hashable, Codable, Sendable {
+    case listed(UUID, last: Style)
+    case typed(String)
+}
+
+/// A video as it stands in the `nitrate.json` of its folder.
+struct Video: Hashable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var owner: Owner
+    var kind: Kind?
+    var shape: Shape
+    var request: String
+    var style: StyleChoice?
+    var status = Status.notMade
+    var created = Date.now
+    /// The names of the user's files in `files/`.
+    var files: [String] = []
+    /// The number of the current version.
+    var current: Int?
+
+    /// Where the video is. Not stored, since the folder can be moved.
+    var folder: URL
+}
+
+extension Video: Codable {
+    private enum CodingKeys: CodingKey {
+        case id, name, owner, kind, shape, request, style, status, created, files, current
+    }
+
+    /// A field added later is read with `decodeIfPresent` and a starting value, so that older files still open.
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(UUID.self, forKey: .id)
+        name = try fields.decode(String.self, forKey: .name)
+        owner = try fields.decode(Owner.self, forKey: .owner)
+        kind = try fields.decodeIfPresent(Kind.self, forKey: .kind)
+        shape = try fields.decode(Shape.self, forKey: .shape)
+        request = try fields.decode(String.self, forKey: .request)
+        style = try fields.decodeIfPresent(StyleChoice.self, forKey: .style)
+        status = try fields.decode(Status.self, forKey: .status)
+        created = try fields.decode(Date.self, forKey: .created)
+        files = try fields.decode([String].self, forKey: .files)
+        current = try fields.decodeIfPresent(Int.self, forKey: .current)
+        folder = URL(filePath: "/")
+    }
+}
+
+/// What a new video starts with.
+struct NewVideo: Sendable {
+    var name: String
+    var owner: Owner
+    var kind: Kind?
+    var shape: Shape
+    var request = ""
+    var style: StyleChoice?
+}

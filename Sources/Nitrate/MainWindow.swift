@@ -35,11 +35,12 @@ private struct Bar: View {
 }
 
 private struct PageView: View {
+    @Environment(AppModel.self) private var model
     let page: Page
 
     var body: some View {
         switch page {
-        case .allVideos: Color.clear.navigationTitle("All videos")
+        case .allVideos: List(model.library.videos) { Text($0.name) }.navigationTitle("All videos")
         case .other: Color.clear.navigationTitle("Other")
         case .channels: Color.clear.navigationTitle("Channels")
         case .styles: Color.clear.navigationTitle("Styles")
