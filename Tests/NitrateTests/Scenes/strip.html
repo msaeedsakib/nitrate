@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  div { position: absolute; inset: 0; background: #fff }
+</style>
+<div></div>
+<script>
+  // Transparent up to `left`, and in `color` from there to the right edge.
+  const strip = document.querySelector('div')
+  window.scene = {
+    controls: [
+      { name: 'left', type: 'number', min: 0, max: 1080, value: 0 },
+      { name: 'color', type: 'color', value: '#ffffff' }
+    ],
+    set(name, value) {
+      if (name === 'left') strip.style.left = `${value}px`
+      if (name === 'color') strip.style.background = value
+    }
+  }
+</script>

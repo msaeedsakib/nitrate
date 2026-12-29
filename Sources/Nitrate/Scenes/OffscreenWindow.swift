@@ -9,8 +9,7 @@ final class OffscreenWindow {
         let errorDescription: String? = "The window for drawing scenes would be on a screen."
     }
 
-    /// The view has the size of the video in points. It is made smaller, so that one pixel of the video is one of the
-    /// screen's, with and without Retina.
+    /// The view has the size of the video in points.
     init(_ view: WKWebView) throws {
         let place = NSPoint(x: -30000, y: -30000)
         window = Window(
@@ -21,11 +20,7 @@ final class OffscreenWindow {
         window.backgroundColor = .clear
         window.ignoresMouseEvents = true
         window.animationBehavior = .none
-
-        let zoom = 1 / window.backingScaleFactor
-        window.setContentSize(NSSize(width: view.frame.width * zoom, height: view.frame.height * zoom))
         window.contentView = view
-        view.pageZoom = zoom
         window.setFrameOrigin(place)
         if NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) { throw OnScreen() }
         window.orderBack(nil)
@@ -37,7 +32,10 @@ final class OffscreenWindow {
     }
 }
 
-/// Counts as visible, since WebKit slows a page down and calls no `requestAnimationFrame` in one that is not.
 private final class Window: NSWindow {
+    /// WebKit slows a page down and calls no `requestAnimationFrame` in a window that is not visible.
     override var occlusionState: OcclusionState { .visible }
+    /// One pixel of the video is one point, with and without Retina. A `pageZoom` would do that too, but with it WebKit
+    /// draws font sizes in `vw`, `vh` and `cqw` too small.
+    override var backingScaleFactor: CGFloat { 1 }
 }

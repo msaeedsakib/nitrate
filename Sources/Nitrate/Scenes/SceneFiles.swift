@@ -1,7 +1,7 @@
 import UniformTypeIdentifiers
 import WebKit
 
-/// Answers `scene://video/<path>` with the files of a version's folder.
+/// Answers `scene://video/<path>` with the files of a version's folder and the app's own page.
 @MainActor
 final class SceneFiles: NSObject, WKURLSchemeHandler {
     static let policy = "default-src scene: data: blob: 'unsafe-inline' 'unsafe-eval'"
@@ -33,7 +33,8 @@ final class SceneFiles: NSObject, WKURLSchemeHandler {
         guard let url = task.request.url else { return }
         let path = url.path(percentEncoded: false)
         do {
-            guard url.host() == "video", let file = VersionFolder.file(path, in: folder) else {
+            let own = path == Resources.ownPage ? Resources.own : nil
+            guard url.host() == "video", let file = own ?? VersionFolder.file(path, in: folder) else {
                 throw URLError(.noPermissionsToReadFile)
             }
             let size = try Self.size(of: file)

@@ -27,8 +27,8 @@ final class TestVideo: Sendable {
     }
 
     /// Makes `files/clip.mp4`, which shows the number of each of its frames.
-    func makeClip(frames: Int, fps: Int32) async throws {
-        let (width, height, block) = (540, 960, 54)
+    func makeClip(frames: Int, fps: Int32, width: Int = 540, height: Int = 960) async throws {
+        let block = width / 10
         let writer = try AVAssetWriter(outputURL: folder.appending(path: "files/clip.mp4"), fileType: .mp4)
         let format = CVPixelBufferCreationAttributes(
             pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),

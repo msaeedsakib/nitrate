@@ -1,12 +1,5 @@
 import WebKit
 
-/// A caption with the times at which it shows, in seconds from the start of the video.
-struct ShownCaption: Hashable, Sendable {
-    var text: String
-    var from: Double
-    var to: Double
-}
-
 /// What is at a point of a page.
 enum Hit: Hashable, Sendable {
     /// The page is transparent there.
@@ -52,7 +45,7 @@ final class ScenePage: NSObject {
         self.width = width
         self.height = height
         let files = SceneFiles(folder: folder)
-        scripts.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(WKUserScript(source: Resources.sceneScript,injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = scripts
         configuration.setURLSchemeHandler(files, forURLScheme: "scene")
@@ -101,8 +94,19 @@ final class ScenePage: NSObject {
         try await call("set", name, value)
     }
 
+    /// Gives the page the controls of the whole video and then its own that were changed.
+    func set(_ controls: [Control], _ values: [String: ControlValue]) async throws {
+        for control in controls { try await set(control.name, control.value) }
+        for (name, value) in values.sorted(by: { $0.key < $1.key }) { try await set(name, value) }
+    }
+
     func setCaptions(_ captions: [ShownCaption]) async throws {
         try await call("set", "captions", captions.map { ["text": $0.text, "from": $0.from, "to": $0.to] })
+    }
+
+    /// Only the app's own page takes them.
+    func setThings(_ things: [ShownThing]) async throws {
+        try await call("set", "things", JSONSerialization.jsonObject(with: JSONEncoder().encode(things)))
     }
 
     /// Moves the page to a moment, in seconds from its own start.
@@ -210,9 +214,6 @@ final class ScenePage: NSObject {
     }
 
     private static let crash = "The page crashed."
-
-    private static let script = try! String(
-        contentsOf: Bundle.module.url(forResource: "scene", withExtension: "js")!, encoding: .utf8)
 
     private static var block: WKContentRuleList?
 
