@@ -40,19 +40,7 @@ extension Library {
         let original = try URL(resolvingAliasFileAt: file, options: [.withoutUI, .withoutMounting])
         if try original.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true { throw Folder() }
 
-        let ending = file.pathExtension.isEmpty ? "" : ".\(file.pathExtension)"
-        let name = file.deletingPathExtension().lastPathComponent
-        var copy = folder.appending(path: file.lastPathComponent)
-        var number = 2
-        while true {
-            do {
-                try disk.copyItem(at: original, to: copy)
-                break
-            } catch CocoaError.fileWriteFileExists {
-                copy = folder.appending(path: "\(name) \(number)\(ending)")
-                number += 1
-            }
-        }
+        let copy = try folder.appending(path: file.lastPathComponent).withFreeName { try disk.copyItem(at: original, to: $0) }
         // A locked original gives a locked copy, whose permissions cannot be set.
         try disk.setAttributes([.immutable: false], ofItemAtPath: copy.path)
         try disk.setAttributes([.posixPermissions: 0o444], ofItemAtPath: copy.path)

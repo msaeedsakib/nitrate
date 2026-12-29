@@ -67,6 +67,47 @@ final class TestVideo: Sendable {
     }
 }
 
+extension TestVideo {
+    /// Makes `files/<name>.wav`, with one channel. The rate is the number of samples a second.
+    func makeSound(_ name: String, _ samples: [Float], rate: Int = 48000) throws {
+        let file = try AVAudioFile(
+            forWriting: folder.appending(path: "files/\(name).wav"),
+            settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16,
+            ])
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(samples.count))!
+        buffer.frameLength = buffer.frameCapacity
+        for (index, sample) in samples.enumerated() { buffer.floatChannelData![0][index] = sample }
+        try file.write(from: buffer)
+    }
+}
+
+/// The left channel of all sounds together, 48,000 samples a second.
+func samples(of asset: AVAsset, _ mix: AVAudioMix? = nil) async throws -> [Float] {
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderAudioMixOutput(
+        audioTracks: try await asset.loadTracks(withMediaType: .audio),
+        audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false,
+        ])
+    output.audioMix = mix
+    let provider = reader.outputProvider(for: output)
+    try reader.start()
+    var samples: [Float] = []
+    while let buffer = try await provider.next() {
+        try buffer.withUnsafeSampleBuffer { buffer in
+            let bytes = try buffer.dataBuffer!.dataBytes()
+            samples += bytes.withUnsafeBytes { bytes in
+                let both = bytes.bindMemory(to: Float.self)
+                return stride(from: 0, to: both.count, by: 2).map { both[$0] }
+            }
+        }
+    }
+    return samples
+}
+
 /// The number that the ten blocks along the bottom of a picture show, see `Scenes/blocks.css`.
 func frameNumber(in picture: CGImage) -> Int {
     let context = CGContext(
