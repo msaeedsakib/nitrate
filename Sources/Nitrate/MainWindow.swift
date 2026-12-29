@@ -43,7 +43,7 @@ private struct PageView: View {
         case .other: VideoList(owner: .other).navigationTitle("Other")
         case .channels: Color.clear.navigationTitle("Channels")
         case .styles: StyleList().navigationTitle("Styles")
-        case .connectAgent: Color.clear.navigationTitle("Connect an agent")
+        case .connectAgent: ConnectAgent().navigationTitle("Connect an agent")
         case .newVideo(let channel): VideoFields(video: nil, channel: channel)
         case .video(let id): VideoFields(video: id)
         case .form, .channel: Color.clear.navigationTitle("")
