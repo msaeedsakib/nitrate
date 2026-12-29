@@ -1,0 +1,92 @@
+import AppKit
+import UserNotifications
+
+/// Everything that leaves the app: the browser, Finder, file windows, the Trash and notifications.
+@MainActor
+enum Outside {
+    static func open(_ link: URL) {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.say("outside open \(link.absoluteString)") }
+        #endif
+        NSWorkspace.shared.open(link)
+    }
+
+    static func show(_ file: URL) {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.say("outside show \(file.path)") }
+        #endif
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    static func chooseFiles() async -> [URL] {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.answer("chooseFiles") }
+        #endif
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        return await answer(of: panel) == .OK ? panel.urls : []
+    }
+
+    static func choosePicture() async -> URL? {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.answer("choosePicture").first }
+        #endif
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        return await answer(of: panel) == .OK ? panel.url : nil
+    }
+
+    static func choosePlace(name: String, folder: URL) async -> URL? {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.answer("choosePlace \(folder.appending(path: name).path)").first }
+        #endif
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.directoryURL = folder
+        return await answer(of: panel) == .OK ? panel.url : nil
+    }
+
+    /// Moves an item to the Trash, or to the folder that takes its place, and gives its place there.
+    @discardableResult
+    static func trash(_ item: URL, to trash: URL? = Places.current.trash) throws -> URL {
+        guard let trash else {
+            var place: NSURL?
+            try FileManager.default.trashItem(at: item, resultingItemURL: &place)
+            return place as URL? ?? item
+        }
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        var place = trash.appending(path: item.lastPathComponent)
+        if FileManager.default.fileExists(atPath: place.path) {
+            place = trash.appending(path: "\(item.lastPathComponent) \(UUID().uuidString)")
+        }
+        try FileManager.default.moveItem(at: item, to: place)
+        return place
+    }
+
+    /// Shows a notification. A click on it opens the page.
+    static func notify(title: String, text: String, opens page: Page) {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.say("outside notify \(title) | \(text) | \(page)") }
+        #endif
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = text
+        content.sound = .default
+        content.userInfo = ["page": (try? JSONEncoder().encode(page)) ?? Data()]
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+            try? await center.add(request)
+        }
+    }
+
+    nonisolated static func page(of content: UNNotificationContent) -> Page? {
+        (content.userInfo["page"] as? Data).flatMap { try? JSONDecoder().decode(Page.self, from: $0) }
+    }
+
+    private static func answer(of panel: NSSavePanel) async -> NSApplication.ModalResponse {
+        guard let window = NSApp.keyWindow else { return await panel.begin() }
+        return await panel.beginSheetModal(for: window)
+    }
+}

@@ -1,0 +1,39 @@
+#!/bin/zsh
+# Makes the certificate that scripts/build signs the app with and puts it into the login Keychain.
+# Run once. macOS asks for the password of the Mac, so that codesign can use the key.
+set -eu
+name="Nitrate Signing"
+keychain=$(security login-keychain | sed 's/^ *"//; s/"$//')
+
+if security find-certificate -c "$name" "$keychain" >/dev/null 2>&1; then
+  echo "\"$name\" is already in the login Keychain. Nothing was changed." >&2
+  exit 1
+fi
+
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+cat > "$work/settings" <<END
+[req]
+distinguished_name=name
+x509_extensions=use
+prompt=no
+[name]
+CN=$name
+[use]
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,codeSigning
+basicConstraints=critical,CA:false
+END
+
+password=$(/usr/bin/openssl rand -hex 16)
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 7305 -config "$work/settings" \
+  -keyout "$work/key" -out "$work/certificate" 2>/dev/null
+/usr/bin/openssl pkcs12 -export -name "$name" -inkey "$work/key" -in "$work/certificate" \
+  -out "$work/both.p12" -passout "pass:$password"
+security import "$work/both.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign
+security set-key-partition-list -S apple-tool:,apple: -s -l "$name" "$keychain" >/dev/null
+
+echo "\"$name\" is in the login Keychain."
+echo "Export it once from Keychain Access and keep the file somewhere safe, outside this folder."

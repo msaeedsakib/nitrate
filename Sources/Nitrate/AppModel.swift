@@ -1,0 +1,35 @@
+import Foundation
+
+/// A page of the window.
+enum Page: Hashable, Codable, Sendable {
+    case allVideos
+    case other
+    case channel(String)
+    case channels
+    case styles
+    case connectAgent
+    case newVideo(channel: String?)
+    case video(UUID)
+    case form(UUID)
+}
+
+/// The page the window shows and the parts of the app.
+@MainActor @Observable
+final class AppModel {
+    let places: Places
+    let library: Library
+    let styles: Styles
+    let pictures = Pictures()
+    var page = Page.allVideos
+    /// The user's files that could not be copied into a video, until its page is left.
+    var notCopied: [UUID: [(file: URL, reason: String)]] = [:]
+
+    init(places: Places) {
+        self.places = places
+        library = Library(places: places)
+        styles = Styles(places: places, library: library)
+        library.gone.append { [weak self] id in
+            if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
+        }
+    }
+}
