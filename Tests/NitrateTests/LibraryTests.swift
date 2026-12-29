@@ -6,8 +6,9 @@ import Testing
 @MainActor
 final class LibraryTests {
     private let home = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-    private var root: URL { Places(home: home).videos }
-    private lazy var library = Library(folder: root)
+    private lazy var places = Places(home: home)
+    private var root: URL { places.videos }
+    private lazy var library = Library(places: places)
 
     deinit {
         try? FileManager.default.removeItem(at: home)
@@ -38,7 +39,7 @@ final class LibraryTests {
         let video = try create("Vending machine")
         try library.update(video.id) { $0.name = "Snacks" }
 
-        let again = try #require(Library(folder: root).video(video.id))
+        let again = try #require(Library(places: places).video(video.id))
         #expect(again.name == "Snacks")
         #expect(again.folder == video.folder)
         #expect(again == library.video(video.id))
@@ -70,10 +71,37 @@ final class LibraryTests {
         try FileManager.default.copyItem(at: video.folder, to: copy)
         try FileManager.default.setAttributes([.creationDate: created as Any], ofItemAtPath: copy.path)
 
-        if !whileOpen { library = Library(folder: root) }
+        if !whileOpen { library = Library(places: places) }
         try await wait { library.videos.count == 2 }
         #expect(library.video(video.id)?.folder == video.folder)
         #expect(Set(library.videos.map(\.id)).count == 2)
-        #expect(Set(Library(folder: root).videos) == Set(library.videos))
+        #expect(Set(Library(places: places).videos) == Set(library.videos))
+    }
+
+    @Test func aFolderMovedOutIsGoneAndARenamedOneIsNot() async throws {
+        let video = try create("Vending machine")
+        var gone: [UUID] = []
+        library.gone.append { gone.append($0) }
+
+        let renamed = root.appending(path: "Snacks", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: video.folder, to: renamed)
+        try await wait { library.video(video.id)?.folder == renamed }
+        #expect(gone.isEmpty)
+
+        try FileManager.default.moveItem(at: renamed, to: home.appending(path: "Elsewhere"))
+        try await wait { library.videos.isEmpty }
+        #expect(gone == [video.id])
+    }
+
+    @Test func aFolderThatCannotBeReadIsDamagedAndCanBeDeleted() async throws {
+        let video = try create("Vending machine")
+        try Data("{".utf8).write(to: video.folder.appending(path: "nitrate.json"))
+        try await wait { library.damaged == [video.folder] }
+        #expect(library.videos.isEmpty)
+
+        try library.delete(folder: video.folder)
+        #expect(library.damaged.isEmpty)
+        let trash = try #require(places.trash)
+        #expect(FileManager.default.fileExists(atPath: trash.appending(path: "Vending machine/nitrate.json").path))
     }
 }

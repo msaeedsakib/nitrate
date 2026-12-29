@@ -76,6 +76,11 @@ enum Hidden {
             guard let method = class_getClassMethod(NSMenu.self, NSSelectorFromString(name)) else { continue }
             method_setImplementation(method, imp_implementationWithBlock(openAbove))
         }
+        // Pop-up buttons, and SwiftUI's `Menu` with them, go straight to this one.
+        let popUp = NSSelectorFromString("popUpMenu:atLocation:width:forView:withSelectedItem:withFont:withFlags:withOptions:")
+        if let method = NSClassFromString("NSCocoaMenuImpl").flatMap({ class_getInstanceMethod($0, popUp) }) {
+            method_setImplementation(method, imp_implementationWithBlock(openAbove))
+        }
     }
 
     private static func replace(in type: AnyClass, _ methods: [(Selector, Selector)]) {

@@ -18,10 +18,14 @@ enum Page: Hashable, Codable, Sendable {
 final class AppModel {
     let places: Places
     let library: Library
+    let pictures = Pictures()
     var page = Page.allVideos
 
     init(places: Places) {
         self.places = places
-        library = Library(folder: places.videos)
+        library = Library(places: places)
+        library.gone.append { [weak self] id in
+            if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
+        }
     }
 }

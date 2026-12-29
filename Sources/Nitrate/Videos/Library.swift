@@ -8,15 +8,22 @@ final class Library {
     /// Folders of videos that cannot be read.
     private(set) var damaged: [URL] = []
 
+    /// Called and waited for before the app deletes a video.
+    @ObservationIgnored var leaving: [(UUID) async -> Void] = []
+    /// Called when a video is no longer there: deleted, moved out of the folder, or not readable any more.
+    @ObservationIgnored var gone: [(UUID) -> Void] = []
+
     @ObservationIgnored private let root: URL
+    @ObservationIgnored private let trash: URL?
     @ObservationIgnored private var watch: FolderWatch?
 
     enum Problem: Error {
         case noName, noSuchVideo
     }
 
-    init(folder: URL) {
-        root = folder
+    init(places: Places) {
+        root = places.videos
+        trash = places.trash
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         watch = FolderWatch(root) { [weak self] in self?.read() }
         read()
@@ -56,6 +63,18 @@ final class Library {
         guard video != videos[index] else { return }
         try write(video)
         videos[index] = video
+    }
+
+    func delete(_ id: UUID) async throws {
+        for leave in leaving { await leave(id) }
+        guard let video = video(id) else { return }
+        try delete(folder: video.folder)
+    }
+
+    /// Deletes a damaged folder, which has no ID.
+    func delete(folder: URL) throws {
+        try Outside.trash(folder, to: trash)
+        read()
     }
 
     private func write(_ video: Video) throws {
@@ -122,7 +141,9 @@ final class Library {
     private func show(_ found: [Video], damaged broken: [URL]) {
         let found = found.sorted { ($0.created, $0.folder.path) > ($1.created, $1.folder.path) }
         let broken = broken.sorted { $0.path < $1.path }
+        let lost = Set(videos.map(\.id)).subtracting(found.map(\.id))
         if found != videos { videos = found }
         if broken != damaged { damaged = broken }
+        for id in lost { gone.forEach { $0(id) } }
     }
 }

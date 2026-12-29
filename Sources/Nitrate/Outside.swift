@@ -37,10 +37,10 @@ enum Outside {
         return await answer(of: panel) == .OK ? panel.url : nil
     }
 
-    /// Moves an item to the Trash and gives its place there.
+    /// Moves an item to the Trash, or to the folder that takes its place, and gives its place there.
     @discardableResult
-    static func trash(_ item: URL) throws -> URL {
-        guard let trash = Places.current.trash else {
+    static func trash(_ item: URL, to trash: URL? = Places.current.trash) throws -> URL {
+        guard let trash else {
             var place: NSURL?
             try FileManager.default.trashItem(at: item, resultingItemURL: &place)
             return place as URL? ?? item
