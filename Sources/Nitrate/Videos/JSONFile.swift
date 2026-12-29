@@ -15,9 +15,13 @@ enum JSONFile {
     }
 
     static func write(_ value: some Encodable, to file: URL) throws {
+        try encoder.encode(Stamped(value: value)).write(to: file, options: .atomic)
+    }
+
+    static var encoder: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(Stamped(value: value)).write(to: file, options: .atomic)
+        return encoder
     }
 
     private struct Stamp: Codable {
