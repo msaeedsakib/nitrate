@@ -45,7 +45,8 @@ final class ScenePage: NSObject {
         self.width = width
         self.height = height
         let files = SceneFiles(folder: folder)
-        scripts.addUserScript(WKUserScript(source: Resources.sceneScript,injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        scripts.addUserScript(
+            WKUserScript(source: Resources.sceneScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = scripts
         configuration.setURLSchemeHandler(files, forURLScheme: "scene")
