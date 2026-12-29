@@ -1,0 +1,109 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- The app's own page. It draws own clips, pictures and texts, and captions when the video has no page for them.
+     `set('things', …)` takes a list of `ShownThing`, `set('captions', …)` one of `ShownCaption`. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden }
+  #things > * { position: absolute; visibility: hidden; translate: -50% -50% }
+  #things > .filling { inset: 0; width: 100%; height: 100%; object-fit: cover; translate: none }
+
+  /* The lines end at the edge of the video that is nearer, but a word is broken only when the video is too narrow for it. */
+  .text {
+    width: max-content; max-width: calc(2 * min(var(--x), 100vw - var(--x))); min-width: min-content;
+    text-align: center; white-space: pre-wrap; overflow-wrap: break-word
+  }
+  .text.broken { min-width: 0; max-width: 100vw }
+
+  #captions {
+    position: absolute; inset: auto 0 10vh; display: flex; flex-direction: column; align-items: center;
+    pointer-events: none
+  }
+  #captions span {
+    max-width: 88vw; font: 600 60px/1.25 system-ui; color: #fff; text-align: center; text-wrap: balance;
+    white-space: pre-line; overflow-wrap: break-word; -webkit-text-stroke: 10px #000; paint-order: stroke;
+    stroke-linejoin: round; pointer-events: auto
+  }
+</style>
+<div id="things"></div>
+<div id="captions"></div>
+<script>
+  const address = path => path.replace(/^\/?/, '/').split('/').map(encodeURIComponent).join('/')
+
+  // A font gets a name of its own, so that the same one on this Mac cannot stand in for a file that does not load.
+  const fonts = new Map()
+  const loadFont = async ({ path, face }) => {
+    const source = `url("${address(path)}#${face}")`
+    if (!fonts.has(source)) fonts.set(source, new FontFace(`own-${fonts.size}`, source))
+    const font = fonts.get(source)
+    await font.load().catch(() => { throw `${path} could not be loaded as a font.` })
+    document.fonts.add(font)
+    return font.family
+  }
+
+  const make = {
+    clip({ file }) {
+      const clip = document.createElement('video')
+      clip.muted = true
+      clip.preload = 'none'
+      clip.src = address(file)
+      return clip
+    },
+    async picture({ file }) {
+      const picture = new Image()
+      picture.decoding = 'sync'
+      picture.src = address(file)
+      await picture.decode().catch(() => { throw `${file} could not be shown.` })
+      return picture
+    },
+    async text({ text, font, fontFile, size, color }) {
+      const box = document.createElement('div')
+      box.className = 'text'
+      box.dir = 'auto'
+      box.textContent = text
+      box.style.fontFamily = `${CSS.escape(fontFile ? await loadFont(fontFile) : font)}, system-ui`
+      box.style.fontSize = `${size}px`
+      box.style.color = color
+      return box
+    }
+  }
+
+  const place = (element, { id, type, x, y, width }) => {
+    element.dataset.control = id
+    if (type === 'clip' && !width) return element.classList.add('filling')
+    element.style.setProperty('--x', `${x}px`)
+    element.style.left = `${x}px`
+    element.style.top = `${y}px`
+    if (type !== 'text') element.style.width = `${width}px`
+  }
+
+  let shownThings = []
+  let shownCaptions = []
+  const shows = ({ from, to }, t) => from <= t + .0005 && t + .0005 < to
+
+  window.scene = {
+    async set(name, list) {
+      if (name === 'things') {
+        shownThings = await Promise.all(list.map(async thing => ({ ...thing, element: await make[thing.type](thing) })))
+        for (const thing of shownThings) place(thing.element, thing)
+        things.replaceChildren(...shownThings.map(thing => thing.element))
+        for (const text of things.querySelectorAll('.text')) text.classList.toggle('broken', text.offsetWidth > innerWidth)
+      }
+      if (name === 'captions') {
+        shownCaptions = list.map(caption => ({ ...caption, element: document.createElement('span') }))
+        for (const { element, text } of shownCaptions) {
+          element.dir = 'auto'
+          element.textContent = text
+        }
+        captions.replaceChildren(...shownCaptions.map(caption => caption.element))
+      }
+    },
+    draw(t) {
+      for (const thing of shownThings) {
+        const visible = shows(thing, t)
+        thing.element.style.visibility = visible ? 'visible' : 'hidden'
+        if (visible && thing.type === 'clip') thing.element.currentTime = t - thing.from + thing.skip
+      }
+      for (const caption of shownCaptions) caption.element.hidden = !shows(caption, t)
+    }
+  }
+</script>

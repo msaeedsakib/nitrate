@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="blocks.css">
+<style>
+  i { animation: half calc(var(--value) * 2s / 30) calc(-.5s / 30) step-end infinite }
+  /* It ends at frame 64 and keeps nothing. */
+  i:nth-child(6) { animation: whole calc(32s / 30) calc(31.5s / 30) }
+  @keyframes half { 50% { background: #fff } }
+  @keyframes whole { from, to { background: #fff } }
+</style>
+<div id="blocks"></div>
+<script src="blocks.js"></script>
+<script>
+  window.scene = {}
+</script>

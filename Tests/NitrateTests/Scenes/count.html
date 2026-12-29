@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="blocks.css">
+<style>
+  html, body { background: none }
+</style>
+<div id="blocks"></div>
+<script src="blocks.js"></script>
+<script>
+  // Counts its frames from `first` on, at `fps` frames a second and `bottom` pixels above the lower edge. It is transparent
+  // everywhere else, and throws before 0 and from the second `breaks` on.
+  const values = { first: 0, fps: 30, bottom: 0, breaks: Infinity }
+  window.scene = {
+    set(name, value) { values[name] = value },
+    draw(t) {
+      if (t < 0) throw new Error('It has not begun.')
+      if (t >= values.breaks) throw new Error('It broke.')
+      const frame = values.first + Math.round(t * values.fps)
+      document.getElementById('blocks').style.bottom = `${values.bottom}px`
+      blocks.forEach((block, index) => { block.style.background = frame >> index & 1 ? '#fff' : '#000' })
+    }
+  }
+</script>

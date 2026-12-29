@@ -37,6 +37,13 @@ enum StyleChoice: Hashable, Codable, Sendable {
     case typed(String)
 }
 
+/// One version of a video, in `versions/<number>/`.
+struct VersionInfo: Hashable, Codable, Sendable {
+    var number: Int
+    /// When another version took its place. The current one has none.
+    var replaced: Date?
+}
+
 /// A video as it stands in the `nitrate.json` of its folder.
 struct Video: Hashable, Identifiable, Sendable {
     var id = UUID()
@@ -52,6 +59,7 @@ struct Video: Hashable, Identifiable, Sendable {
     var files: [String] = []
     /// The number of the current version.
     var current: Int?
+    var versions: [VersionInfo] = []
 
     /// Where the video is. Not stored, since the folder can be moved.
     var folder: URL
@@ -59,7 +67,7 @@ struct Video: Hashable, Identifiable, Sendable {
 
 extension Video: Codable {
     private enum CodingKeys: CodingKey {
-        case id, name, owner, kind, shape, request, style, status, created, files, current
+        case id, name, owner, kind, shape, request, style, status, created, files, current, versions
     }
 
     /// A field added later is read with `decodeIfPresent` and a starting value, so that older files still open.
@@ -76,6 +84,7 @@ extension Video: Codable {
         created = try fields.decode(Date.self, forKey: .created)
         files = try fields.decode([String].self, forKey: .files)
         current = try fields.decodeIfPresent(Int.self, forKey: .current)
+        versions = try fields.decodeIfPresent([VersionInfo].self, forKey: .versions) ?? []
         folder = URL(filePath: "/")
     }
 }
