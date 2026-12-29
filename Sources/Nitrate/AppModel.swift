@@ -20,6 +20,8 @@ final class AppModel {
     let library: Library
     let pictures = Pictures()
     var page = Page.allVideos
+    /// The user's files that could not be copied into a video, until its page is left.
+    var notCopied: [UUID: [(file: URL, reason: String)]] = [:]
 
     init(places: Places) {
         self.places = places

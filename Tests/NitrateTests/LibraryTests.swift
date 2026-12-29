@@ -45,6 +45,61 @@ final class LibraryTests {
         #expect(again == library.video(video.id))
     }
 
+    @Test(arguments: ["", " \n"])
+    func anEmptyNameIsNotTaken(name: String) throws {
+        let video = try create("Vending machine")
+        try library.update(video.id) { $0.name = name }
+        #expect(Library(places: places).video(video.id)?.name == "Vending machine")
+    }
+
+    @Test func theShapeStaysOnceThereIsAVersion() throws {
+        let video = try create("Vending machine")
+        try library.update(video.id) { $0.shape = .horizontal }
+        try library.update(video.id) { $0.current = 1 }
+
+        #expect(throws: Library.Problem.fixedKindOrShape) { try library.update(video.id) { $0.shape = .vertical } }
+        #expect(Library(places: places).video(video.id)?.shape == .horizontal)
+    }
+
+    /// Makes a file in the home folder, outside the videos.
+    private func file(_ name: String, holding text: String) throws -> URL {
+        let folder = home.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: name)
+        try Data(text.utf8).write(to: file)
+        return file
+    }
+
+    @Test func aSecondFileWithTheSameNameGetsANumber() async throws {
+        let video = try create("Vending machine")
+        let added = await library.addFiles(
+            [try file("Logo.png", holding: "first"), try file("Logo.png", holding: "second")], to: video.id)
+
+        #expect(added.failed.isEmpty)
+        #expect(added.copies.map(\.lastPathComponent) == ["Logo.png", "Logo 2.png"])
+        #expect(try added.copies.map { try String(contentsOf: $0, encoding: .utf8) } == ["first", "second"])
+        #expect(library.video(video.id)?.files == ["Logo.png", "Logo 2.png"])
+    }
+
+    @Test func aRemovedFileIsOffTheListAndStaysInTheFolder() async throws {
+        let video = try create("Vending machine")
+        let added = await library.addFiles([try file("Logo.png", holding: "first")], to: video.id)
+        try library.removeFile("Logo.png", from: video.id)
+
+        #expect(library.video(video.id)?.files == [])
+        #expect(try String(contentsOf: #require(added.copies.first), encoding: .utf8) == "first")
+    }
+
+    @Test func aFileOfTheAppItselfIsNotOnTheList() async throws {
+        let video = try create("Vending machine")
+        let added = await library.addFiles([try file("Font.woff2", holding: "font")], to: video.id, listed: false)
+
+        #expect(library.video(video.id)?.files == [])
+        let copy = try #require(added.copies.first)
+        #expect(copy.deletingLastPathComponent().path == video.folder.appending(path: "files").path)
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+    }
+
     @Test func foldersThatComeAndGoAreFollowed() async throws {
         let video = try create("Vending machine")
         let elsewhere = home.appending(path: "Elsewhere")

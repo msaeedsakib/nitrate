@@ -18,7 +18,7 @@ final class Library {
     @ObservationIgnored private var watch: FolderWatch?
 
     enum Problem: Error {
-        case noName, noSuchVideo
+        case noName, noSuchVideo, fixedKindOrShape
     }
 
     init(places: Places) {
@@ -55,12 +55,19 @@ final class Library {
         return video
     }
 
-    /// Changes a video and writes it to disk at once. When that fails, everything stays as it was.
+    /// Changes a video and writes it to disk at once. When that fails, everything stays as it was. An empty name is not
+    /// taken. While there is a version the shape is fixed, and the kind changes only together with the owner.
     func update(_ id: UUID, _ change: (inout Video) throws -> Void) throws {
         guard let index = videos.firstIndex(where: { $0.id == id }) else { throw Problem.noSuchVideo }
-        var video = videos[index]
+        let old = videos[index]
+        var video = old
         try change(&video)
-        guard video != videos[index] else { return }
+        video.name = video.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if video.name.isEmpty { video.name = old.name }
+        if old.current != nil, video.shape != old.shape || (video.kind != old.kind && video.owner == old.owner) {
+            throw Problem.fixedKindOrShape
+        }
+        guard video != old else { return }
         try write(video)
         videos[index] = video
     }

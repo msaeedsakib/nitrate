@@ -44,8 +44,9 @@ private struct PageView: View {
         case .channels: Color.clear.navigationTitle("Channels")
         case .styles: Color.clear.navigationTitle("Styles")
         case .connectAgent: Color.clear.navigationTitle("Connect an agent")
-        case .newVideo: Color.clear.navigationTitle("New video")
-        case .video, .form, .channel: Color.clear.navigationTitle("")
+        case .newVideo(let channel): VideoFields(video: nil, channel: channel)
+        case .video(let id): VideoFields(video: id)
+        case .form, .channel: Color.clear.navigationTitle("")
         }
     }
 }
