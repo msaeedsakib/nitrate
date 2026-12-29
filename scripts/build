@@ -1,0 +1,56 @@
+#!/bin/zsh
+# Usage: scripts/build [debug|release] [version]
+# Puts build/Nitrate.app together and signs it with the certificate scripts/certificate made.
+set -eu
+cd "${0:a:h}/.."
+kind=${1:-debug}
+version=${2:-0.0.0}
+[[ $kind == debug || $kind == release ]] || { echo "Usage: scripts/build [debug|release] [version]" >&2; exit 1 }
+
+certificate=$(security find-certificate -c "Nitrate Signing" -Z 2>/dev/null | sed -n 's/^SHA-1 hash: //p')
+[[ -n $certificate ]] || { echo "There is no certificate \"Nitrate Signing\" yet. Run scripts/certificate once." >&2; exit 1 }
+
+swift build -c "$kind" --arch arm64 --product Nitrate
+products=$(swift build -c "$kind" --arch arm64 --show-bin-path)
+
+# A debug build has its own ID, so that what macOS keeps by ID, such as the place of the window, is not the real app's.
+# It is an agent app until it has started, so that a hidden one never shows in the Dock.
+id=com.irixsoft.nitrate
+agent=false
+if [[ $kind == debug ]]; then
+  id+=.debug
+  agent=true
+fi
+
+app=build/Nitrate.app
+rm -rf $app
+mkdir -p $app/Contents/MacOS $app/Contents/Resources
+cp "$products/Nitrate" $app/Contents/MacOS/Nitrate
+cp assets/AppIcon.icns $app/Contents/Resources/AppIcon.icns
+for bundle in "$products"/*.bundle(N); do
+  ditto "$bundle" "$app/Contents/Resources/${bundle:t}"
+done
+
+cat > $app/Contents/Info.plist <<END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>$id</string>
+	<key>CFBundleName</key><string>Nitrate</string>
+	<key>CFBundleExecutable</key><string>Nitrate</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundleShortVersionString</key><string>$version</string>
+	<key>CFBundleVersion</key><string>$version</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>LSMinimumSystemVersion</key><string>27.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+	<key>LSUIElement</key><$agent/>
+	<key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+END
+
+codesign --force --sign "$certificate" $app
+echo "$app"
