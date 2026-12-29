@@ -8,11 +8,13 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Nitrate",
-            dependencies: [.product(name: "MCP", package: "swift-sdk")]),
+            dependencies: [.product(name: "MCP", package: "swift-sdk")],
+            resources: [.process("Resources")]),
         // The command line tools do not find the macros of Swift Testing by themselves.
         .testTarget(
             name: "NitrateTests",
             dependencies: ["Nitrate"],
+            resources: [.copy("Scenes")],
             swiftSettings: [
                 .unsafeFlags(["-plugin-path", "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"])
             ]),

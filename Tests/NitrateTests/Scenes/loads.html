@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  @import url("https://nowhere.invalid/style.css");
+  @font-face { font-family: Far; src: url("https://nowhere.invalid/font.woff2") }
+</style>
+<script type="module">
+  const load = address => fetch(address).then(answer => answer.text(), () => null)
+  window.loaded = {
+    internet: await load('https://nowhere.invalid/data.json'),
+    outside: await load('/..%2F..%2F..%2Foutside.txt'),
+    linked: await load('/files/note.txt')
+  }
+  window.scene = {}
+</script>

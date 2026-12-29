@@ -27,6 +27,26 @@ extension Contents {
     }
 }
 
+extension Control {
+    /// The `controls` of a page that are right, and what is wrong with the others.
+    static func read(_ data: Data) -> (controls: [Control], problems: [ContentsProblem]) {
+        let report = Report()
+        let list = (try? JSONDecoder().decode(JSON.self, from: data)) ?? .null
+        Fields(json: .object(["controls": list]), place: "scene", report: report).checkControls()
+        let read = (try? JSONDecoder().decode([Read].self, from: data)) ?? []
+        return (read.compactMap(\.control), report.problems)
+    }
+
+    private struct Read: Decodable {
+        let control: Control?
+
+        init(from decoder: any Decoder) {
+            let control = try? Control(from: decoder)
+            self.control = control.flatMap { $0.takes($0.value) ? $0 : nil }
+        }
+    }
+}
+
 private final class Report {
     var problems: [ContentsProblem] = []
 }
@@ -63,9 +83,7 @@ private struct Fields {
         text("captionsPage", empty: false)
         values("captionsValues")
 
-        let controls = parts("controls", called: "control", by: "name")
-        controls.forEach { $0.checkControl() }
-        sayRepeated(controls)
+        checkControls()
 
         let scenes = parts("scenes", called: "scene", by: "name")
         if json["scenes"] == nil || json["scenes"] == .list([]) { say("`scenes` needs at least one scene.") }
@@ -76,6 +94,12 @@ private struct Fields {
         parts("sounds", called: "sound", by: "name").forEach { $0.checkSound(scenes: names) }
         parts("captions", called: "caption", by: "text").forEach { $0.checkCaption(scenes: names) }
         parts("top", called: "thing on top", by: "text").forEach { $0.checkTop(scenes: names) }
+    }
+
+    func checkControls() {
+        let controls = parts("controls", called: "control", by: "name")
+        controls.forEach { $0.checkControl() }
+        sayRepeated(controls)
     }
 
     private func checkScene() {

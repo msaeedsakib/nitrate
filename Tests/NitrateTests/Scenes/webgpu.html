@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; background: #247 }
+  canvas { display: block; width: 100vw; height: 100vh }
+</style>
+<canvas width="540" height="960"></canvas>
+<script type="module">
+  const device = await (await navigator.gpu.requestAdapter()).requestDevice()
+  const context = document.querySelector('canvas').getContext('webgpu')
+  context.configure({ device, format: 'bgra8unorm' })
+  const module = device.createShaderModule({
+    code: `
+      @group(0) @binding(0) var<uniform> number: u32;
+      @vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+        return vec4f(vec2f(f32(i & 1), f32(i >> 1)) * 4 - 1, 0, 1);
+      }
+      @fragment fn blocks(@builtin(position) place: vec4f) -> @location(0) vec4f {
+        if (place.y < 906) { return vec4f(.2, .4, .5, 1); }
+        return vec4f(vec3f(f32((number >> u32(place.x / 54)) & 1)), 1);
+      }`
+  })
+  const pipeline = device.createRenderPipeline({
+    layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format: 'bgra8unorm' }] }
+  })
+  const number = device.createBuffer({ size: 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+  const group = device.createBindGroup({
+    layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: number } }]
+  })
+  window.scene = {
+    draw(t) {
+      device.queue.writeBuffer(number, 0, new Uint32Array([Math.round(t * 30)]))
+      const encoder = device.createCommandEncoder()
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }]
+      })
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, group)
+      pass.draw(3)
+      pass.end()
+      device.queue.submit([encoder.finish()])
+    }
+  }
+</script>

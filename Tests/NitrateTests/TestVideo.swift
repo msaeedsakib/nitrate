@@ -1,0 +1,81 @@
+import AVFoundation
+
+@testable import Nitrate
+
+/// A video's folder in a temporary one, with the test scenes in its version 1.
+final class TestVideo: Sendable {
+    let folder: URL
+    let version: URL
+    private let home = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+
+    init() throws {
+        let disk = FileManager.default
+        folder = home.appending(path: "video", directoryHint: .isDirectory)
+        version = folder.appending(path: "versions/1", directoryHint: .isDirectory)
+        for name in ["files", "media", "versions"] {
+            try disk.createDirectory(at: folder.appending(path: name), withIntermediateDirectories: true)
+        }
+        try VersionFolder.make(version)
+        let scenes = Bundle.module.url(forResource: "Scenes", withExtension: nil)!
+        for name in try disk.contentsOfDirectory(atPath: scenes.path) {
+            try disk.copyItem(at: scenes.appending(path: name), to: version.appending(path: name))
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    /// Makes `files/clip.mp4`, which shows the number of each of its frames.
+    func makeClip(frames: Int, fps: Int32) async throws {
+        let (width, height, block) = (540, 960, 54)
+        let writer = try AVAssetWriter(outputURL: folder.appending(path: "files/clip.mp4"), fileType: .mp4)
+        let format = CVPixelBufferCreationAttributes(
+            pixelFormatType: CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA),
+            size: CVImageSize(width: width, height: height))
+        let input = writer.inputPixelBufferReceiver(
+            for: AVAssetWriterInput(
+                mediaType: .video,
+                outputSettings: [
+                    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+                ]),
+            pixelBufferAttributes: format)
+        try writer.start()
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<frames {
+            let picture = try CVMutablePixelBuffer(format)
+            picture.withUnsafeBuffer { buffer in
+                CVPixelBufferLockBaseAddress(buffer, [])
+                let context = CGContext(
+                    data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+                context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.5, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                for index in 0..<10 {
+                    context.setFillColor(frame >> index & 1 == 1 ? .white : .black)
+                    context.fill(CGRect(x: index * block, y: 0, width: block, height: block))
+                }
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+            }
+            try await input.append(
+                CVReadOnlyPixelBuffer(picture), with: CMTime(value: CMTimeValue(frame), timescale: fps))
+        }
+        input.finish()
+        await writer.finishWriting()
+        if let error = writer.error { throw error }
+    }
+}
+
+/// The number that the ten blocks along the bottom of a picture show, see `Scenes/blocks.css`.
+func frameNumber(in picture: CGImage) -> Int {
+    let context = CGContext(
+        data: nil, width: 10, height: 1, bitsPerComponent: 8, bytesPerRow: 10, space: CGColorSpaceCreateDeviceGray(),
+        bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+    // Each pixel gets the middle of a block.
+    context.interpolationQuality = .none
+    let height = CGFloat(picture.height * 10) / CGFloat(picture.width)
+    context.draw(picture, in: CGRect(x: 0, y: 0, width: 10, height: height))
+    let blocks = context.data!.assumingMemoryBound(to: UInt8.self)
+    return (0..<10).reduce(0) { $0 | (blocks[$1] > 128 ? 1 << $1 : 0) }
+}
