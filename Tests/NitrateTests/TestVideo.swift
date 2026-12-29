@@ -68,14 +68,14 @@ final class TestVideo: Sendable {
 }
 
 extension TestVideo {
-    /// Makes `files/<name>.wav`, with one channel. The rate is the number of samples a second.
-    func makeSound(_ name: String, _ samples: [Float], rate: Int = 48000) throws {
+    /// Makes `files/<name>.wav`, or an AAC file `files/<name>.m4a`, with one channel. The rate is the number of samples a
+    /// second.
+    func makeSound(_ name: String, _ samples: [Float], rate: Int = 48000, isAAC: Bool = false) throws {
+        var settings: [String: Any] = [AVSampleRateKey: rate, AVNumberOfChannelsKey: 1]
+        settings[AVFormatIDKey] = isAAC ? kAudioFormatMPEG4AAC : kAudioFormatLinearPCM
+        if !isAAC { settings[AVLinearPCMBitDepthKey] = 16 }
         let file = try AVAudioFile(
-            forWriting: folder.appending(path: "files/\(name).wav"),
-            settings: [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-            ])
+            forWriting: folder.appending(path: "files/\(name).\(isAAC ? "m4a" : "wav")"), settings: settings)
         let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(samples.count))!
         buffer.frameLength = buffer.frameCapacity
         for (index, sample) in samples.enumerated() { buffer.floatChannelData![0][index] = sample }

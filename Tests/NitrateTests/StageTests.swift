@@ -77,6 +77,19 @@ struct StageTests {
                 == [.black, .red, .green, .yellow, .blue, .white])
     }
 
+    /// Neither when adding up the lengths is off by a hair nor when a length was rounded to milliseconds.
+    @Test(arguments: [([2, 2.9, 3], 117), ([4.467, 3], 134)])
+    func aSceneIsNeverDrawnBeforeItsStart(lengths: [Double], firstFrame: Int) async throws {
+        let scenes = lengths.enumerated().map { index, length in
+            SceneItem(
+                name: "Scene \(index)", page: "count.html", length: length, overlap: lengths.count > 2 ? 0.5 : 0,
+                values: ["first": .number(Double(index * 500))])
+        }
+        let shown = try await picture(
+            Contents(width: 1080, height: 1920, fps: 30, scenes: scenes), at: Double(firstFrame) / 30)
+        #expect(frameNumber(in: shown) == (lengths.count - 1) * 500)
+    }
+
     @Test func theCaptionsPageGetsTheTimesAfterCuts() async throws {
         let contents = Contents(
             width: 1080, height: 1920, fps: 30,

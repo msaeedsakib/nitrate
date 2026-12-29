@@ -15,13 +15,12 @@ struct SoundMix {
     }
 
     private struct Track {
+        let asset: AVURLAsset
         let track: AVAssetTrack
         let range: CMTimeRange
-        let silence: Silence
     }
 
     private struct Source {
-        let asset: AVURLAsset
         let tracks: [Track]
         /// When its sound ends.
         let length: Double
@@ -34,15 +33,16 @@ struct SoundMix {
         let clips = contents.scenes.compactMap(\.clip) + contents.top.filter { $0.type == .clip }.compactMap(\.file)
         var sources: [String: Source] = [:]
         for path in Set(contents.sounds.map(\.file) + clips) { sources[path] = try await source(path, in: folder) }
-        return try SoundMix(contents, sources, silence: await Silence(rate: 48000))
+        let silence = try await source(try await SoundFiles.silence())
+        return try SoundMix(contents, sources, silence: silence)
     }
 
-    private init(_ contents: Contents, _ sources: [String: Source], silence: Silence) throws {
-        assets = sources.values.flatMap { [$0.asset] + $0.tracks.map(\.silence.asset) } + [silence.asset]
+    private init(_ contents: Contents, _ sources: [String: Source], silence: Source) throws {
+        assets = (sources.values + [silence]).flatMap { $0.tracks.map(\.asset) }
         lengths = sources.mapValues(\.length)
         let times = Times(contents, lengths: lengths)
 
-        try silence.fill(newTrack(), until: CMTime(times.length))
+        try fill(with: silence, until: CMTime(times.length))
         for placed in times.sounds {
             guard let sound = contents.sounds.first(where: { $0.id == placed.id }) else { continue }
             try add(sources[sound.file], placed, volume: sound.volume, length: times.length)
@@ -58,15 +58,23 @@ struct SoundMix {
         }
     }
 
+    private func fill(with silence: Source, until end: CMTime) throws {
+        let track = try newTrack()
+        var at = CMTime.zero
+        while let silence = silence.tracks.first, at < end {
+            let part = CMTimeRange(start: .zero, duration: min(silence.range.duration, end - at))
+            try track.insertTimeRange(part, of: silence.track, at: at)
+            at = at + part.duration
+        }
+    }
+
     private func add(_ source: Source?, _ placed: Placed, volume: Double, length: Double) throws {
         let (start, skip) = (CMTime(placed.start), CMTime(placed.skip))
         for sound in source?.tracks ?? [] {
             let part = CMTimeRange(start: skip, duration: CMTime(placed.end) - start).intersection(sound.range)
             guard part.duration > .zero else { continue }
             let track = try newTrack()
-            let at = start + part.start - skip
-            try sound.silence.fill(track, until: at)
-            try track.insertTimeRange(part, of: sound.track, at: at)
+            try track.insertTimeRange(part, of: sound.track, at: start + part.start - skip)
 
             let volumes = AVMutableAudioMixInputParameters(track: track)
             volumes.setVolume(Float(volume), at: .zero)
@@ -95,66 +103,24 @@ struct SoundMix {
     }
 
     /// A file can hold sounds that are switched off, such as the spatial one next to the normal one in clips of an iPhone.
+    ///
+    /// Sounds of another rate than 48,000 are converted first. AVFoundation places them too early or too late after an empty
+    /// stretch, by more than a tenth of a second after 100 seconds.
     private static func source(_ file: URL) async throws -> Source {
         let asset = AVURLAsset(url: file, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
         var tracks: [Track] = []
         for track in try await asset.loadTracks(withMediaType: .audio) {
             let (range, isEnabled, formats) = try await track.load(.timeRange, .isEnabled, .formatDescriptions)
-            guard isEnabled, let rate = formats.first?.audioStreamBasicDescription?.mSampleRate else { continue }
-            tracks.append(Track(track: track, range: range, silence: try await Silence(rate: rate)))
+            guard isEnabled, let format = formats.first?.audioStreamBasicDescription else { continue }
+            if format.mSampleRate == SoundFiles.rate {
+                tracks.append(Track(asset: asset, track: track, range: range))
+            } else {
+                let converted = try await SoundFiles.converted(track, of: asset, channels: Int(format.mChannelsPerFrame))
+                tracks += try await source(converted).tracks
+            }
         }
         let end = if let last = tracks.map(\.range.end).max() { last } else { try await asset.load(.duration) }
-        return Source(asset: asset, tracks: tracks, length: end.seconds)
-    }
-}
-
-/// Fills the time before a sound. When a track is empty there, AVFoundation places a sound that has not 48,000 samples a
-/// second too early or too late, by more than a tenth of a second after 100 seconds. With silence of the same rate it is
-/// exact.
-private struct Silence {
-    let asset: AVURLAsset
-    private let track: AVAssetTrack
-    private static let length = CMTime(10)
-
-    init(rate: Double) async throws {
-        asset = AVURLAsset(url: try Self.file(rate: rate))
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw AVError(.unknown) }
-        self.track = track
-    }
-
-    func fill(_ empty: AVMutableCompositionTrack, until end: CMTime) throws {
-        var at = CMTime.zero
-        while at < end {
-            let part = CMTimeRange(start: .zero, duration: min(Self.length, end - at))
-            try empty.insertTimeRange(part, of: track, at: at)
-            at = at + part.duration
-        }
-    }
-
-    /// Made once for each rate.
-    private static func file(rate: Double) throws -> URL {
-        let folder = URL.temporaryDirectory.appending(path: "Nitrate silence", directoryHint: .isDirectory)
-        let file = folder.appending(path: "\(rate).wav")
-        let disk = FileManager.default
-        if disk.fileExists(atPath: file.path) { return file }
-
-        try disk.createDirectory(at: folder, withIntermediateDirectories: true)
-        let new = folder.appending(path: "\(UUID().uuidString).wav")
-        let sound = try AVAudioFile(
-            forWriting: new,
-            settings: [
-                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-            ])
-        let count = AVAudioFrameCount(length.seconds * rate)
-        guard let samples = AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: count) else {
-            throw AVError(.unknown)
-        }
-        samples.frameLength = count
-        try sound.write(from: samples)
-        sound.close()
-        guard rename(new.path, file.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        return file
+        return Source(tracks: tracks, length: end.seconds)
     }
 }
 

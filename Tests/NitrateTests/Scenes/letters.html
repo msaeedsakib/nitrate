@@ -6,12 +6,14 @@
 <div style="top: 200px" data-control="headline"><span>I</span></div>
 <div style="top: 1000px">I</div>
 <script>
+  // A variable of its own with the same name, which hides `window.scene` from other scripts.
+  const scene = document.querySelector('span')
   window.scene = {
     controls: [
       { name: 'headline', label: 'Headline', type: 'text', value: 'I' },
       { name: 'captions', label: 'Captions', type: 'text', value: [] },
       { name: 'size', label: 'Size', type: 'number', value: 400 }
     ],
-    set(name, value) { if (name === 'headline') document.querySelector('span').textContent = value }
+    set(name, value) { if (name === 'headline') scene.textContent = value }
   }
 </script>

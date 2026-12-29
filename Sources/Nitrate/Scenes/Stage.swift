@@ -73,7 +73,7 @@ final class Stage {
     /// From the bottom up.
     private func layers(at t: Double) -> [Layer] {
         var layers = times.scenes(at: t).compactMap { placed in
-            contents.scenes.first { $0.id == placed.id }.map { layer(of: $0, at: t - placed.start + placed.skip) }
+            contents.scenes.first { $0.id == placed.id }.map { layer(of: $0, at: max(0, t - placed.start) + placed.skip) }
         }
         let ownCaptions = contents.captionsPage == nil ? times.captions : []
         if (times.top + ownCaptions).contains(where: { $0.plays(at: t) }) {

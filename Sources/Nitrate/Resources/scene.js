@@ -134,30 +134,31 @@
     drawImage.call(this, image, ...where)
   }
 
+  // Always `window.scene`, since a page can have a variable `scene` of its own.
   const calls = {
     async isReady() {
-      if (!Object.hasOwn(window, 'scene') || !scene || document.readyState !== 'complete') return false
+      if (!Object.hasOwn(window, 'scene') || !window.scene || document.readyState !== 'complete') return false
       await Promise.allSettled([...document.fonts].map(font => font.load()))
       await document.fonts.ready
       return true
     },
     controls() {
-      const { controls = [] } = scene
+      const { controls = [] } = window.scene
       return JSON.stringify(Array.isArray(controls) ? controls.filter(control => control?.name !== 'captions') : controls)
     },
     async set(name, value) {
-      await scene.set?.(name, value)
+      await window.scene.set?.(name, value)
     },
     async quality(q) {
-      await scene.quality?.(q)
+      await window.scene.quality?.(q)
     },
     async draw(t) {
       moveAnimations(t)
-      await scene.draw?.(t)
+      await window.scene.draw?.(t)
       const waits = [...footage.keys()].some(isComing)
       await arrivals()
       if (waits) {
-        await scene.draw?.(t)
+        await window.scene.draw?.(t)
         await arrivals()
       }
       moveNewAnimations(t)
