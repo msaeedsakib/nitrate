@@ -107,10 +107,8 @@ final class FollowUps {
 
     /// Tries a part again that did not get through, and waits until YouTube has answered. The thumbnail is the one the video was
     /// posted with.
-    func retry(_ part: Undone.Part, of post: String) async {
-        guard let video = library.videos.first(where: { $0.posts.contains { $0.id == post } }),
-            let sent = video.posts.first(where: { $0.id == post })
-        else { return }
+    func retry(_ part: Undone.Part, of post: String, in video: UUID) async {
+        guard let video = library.video(video), let sent = video.posts.first(where: { $0.id == post }) else { return }
         if !waiting(for: post).contains(where: { $0.isSame(as: part) }) {
             let step: FollowUp? =
                 switch part {
