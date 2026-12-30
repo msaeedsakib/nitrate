@@ -58,7 +58,7 @@ final class ModelsTests {
         ("a-banana", .pictures), ("a-gemini-image", .pictures), ("an-omni", .clips), ("a-veo", .clips),
         ("a-gemini-tts", .voiceOver), ("a-lyria", .music), ("a-gemini-transcribe", .wordTimes), ("a-gemini", .writing),
         ("a-gemini-embedding", nil), ("a-gemini-live", nil), ("a-gemini-audio", nil), ("a-gemini-robotics", nil),
-        ("another", nil),
+        ("a-gemini-transcribe-live", nil), ("another", nil),
     ] as [(String, ModelKind?)])
     func wordsInANameSayTheKind(name: String, kind: ModelKind?) {
         #expect(ModelKind.allCases.filter { $0.includes(name) } == [kind].compactMap { $0 })
@@ -68,6 +68,13 @@ final class ModelsTests {
         #expect(ModelKind.music.newest(of: ["lyria-a", "lyria-3.8", "lyria-3.10", "lyria-3.9"]) == "lyria-3.10")
         #expect(ModelKind.music.newest(of: ["lyria-3.8", "lyria-4-preview", "lyria-5-exp"]) == "lyria-3.8")
         #expect(ModelKind.music.newest(of: ["lyria-3", "lyria-4-b", "lyria-4-a", "lyria-4.0"]) == "lyria-4-b")
+    }
+
+    /// The number in front is that of the family it was made from.
+    @Test func aModelsOwnNumberIsNewerThanThatOfItsFamily() {
+        #expect(ModelKind.pictures.newest(of: ["a-8.1-image", "a-banana-2.1", "a-banana-3", "a-9-image-001"]) == "a-banana-3")
+        #expect(ModelKind.wordTimes.newest(of: ["a-8.5-transcribe-live", "a-8.5-transcribe", "a-transcribe-1"]) == "a-transcribe-1")
+        #expect(ModelKind.voiceOver.newest(of: ["a-8.1-tts", "a-8.2-flash-tts"]) == "a-8.2-flash-tts")
     }
 
     @Test func allPagesAreReadAndKeptForAStartWithoutInternet() async throws {
