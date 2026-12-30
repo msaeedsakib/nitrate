@@ -54,11 +54,7 @@ enum Hidden {
     /// A menu would open on the screen, wherever its window is. Instead it says what is in it and waits for `menu`.
     private static func keepMenusClosed() {
         let open: @convention(block) (NSMenu) -> Bool = { menu in
-            MainActor.assumeIsolated {
-                menu.update()
-                openMenu = menu
-                say("outside menu \(menu.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: " | "))")
-            }
+            MainActor.assumeIsolated { opened(menu) }
             return true
         }
         let openAbove: @convention(block) (AnyObject, NSMenu) -> Void = { _, menu in _ = open(menu) }
@@ -84,6 +80,12 @@ enum Hidden {
         if let method = NSClassFromString("NSCocoaMenuImpl").flatMap({ class_getInstanceMethod($0, popUp) }) {
             method_setImplementation(method, imp_implementationWithBlock(openAbove))
         }
+    }
+
+    private static func opened(_ menu: NSMenu) {
+        menu.update()
+        openMenu = menu
+        say("outside menu \(menu.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: " | "))")
     }
 
     private static func replace(in type: AnyClass, _ methods: [(Selector, Selector)]) {
@@ -158,7 +160,7 @@ enum Hidden {
                 return "error: no such item in an open menu"
             }
             openMenu = nil
-            menu.performActionForItem(at: item)
+            if let submenu = menu.items[item].submenu { opened(submenu) } else { menu.performActionForItem(at: item) }
         case "appearance":
             NSApp.appearance = NSAppearance(named: rest == "dark" ? .darkAqua : .aqua)
         // Picks a colour, red, green and blue from 0 to 255, in the colour window, which a click on a colour has to open first.

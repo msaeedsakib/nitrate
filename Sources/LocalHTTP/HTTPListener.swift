@@ -80,7 +80,10 @@ private struct Connection {
             }
         } catch is Unreadable {
             try? await send(Response(status: 400))
-        } catch {}
+        } catch {
+            // After a normal end the other side would take half an answer for a whole one.
+            connection.forceCancel()
+        }
     }
 
     private mutating func next() async throws -> Request? {

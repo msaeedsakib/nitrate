@@ -8,7 +8,7 @@ struct Places: Sendable {
     var caches = URL.cachesDirectory.appending(path: "Nitrate", directoryHint: .isDirectory)
     var downloads = URL.downloadsDirectory
     nonisolated(unsafe) var preferences = UserDefaults.standard
-    var keychainService = "com.irixsoft.nitrate"
+    var keychain = Keychain(service: "com.irixsoft.nitrate")
     var port: UInt16 = 47823
     var hidden = false
     var google = URL(string: "https://generativelanguage.googleapis.com")!
@@ -35,7 +35,8 @@ struct Places: Sendable {
         try! FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let real = try! home.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath!
         preferences = UserDefaults(suiteName: "\(real)/Library/Preferences/Nitrate")!
-        keychainService += " \(home.path)"
+        // In a folder called Keychains macOS would give the file another ending.
+        keychain = Keychain(service: "com.irixsoft.nitrate", file: home.appending(path: "Nitrate.keychain"))
         trash = home.appending(path: "Trash", directoryHint: .isDirectory)
     }
 
