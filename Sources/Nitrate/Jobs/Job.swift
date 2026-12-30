@@ -25,6 +25,16 @@ struct Job: Hashable, Codable, Identifiable, Sendable {
     /// The share of the present step that is done, from 0 to 1.
     var progress = 0.0
     var reason: String?
+    /// What an upload sends to YouTube with the video.
+    var form: FormValues?
+    /// The ID of the channel an upload goes to.
+    var channel: String?
+    /// The code of the language the channel's identity had, when there was one.
+    var language: String?
+    /// The address at YouTube that takes the file.
+    var address: URL?
+    /// How many bytes of the file YouTube has.
+    var sent: Int64?
     var added = Date.now
 
     var isUnfinished: Bool { state != .failed && state != .done }

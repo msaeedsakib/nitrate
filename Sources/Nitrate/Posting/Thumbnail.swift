@@ -55,8 +55,8 @@ enum Thumbnail {
 }
 
 extension Video {
-    /// The one that is set, which counts only on a channel.
+    /// The one that is set, or that of the newest post. It counts only on a channel.
     var thumbnail: URL? {
-        owner == .other ? nil : form.thumbnail.map { folder.appending(path: $0) }
+        owner == .other ? nil : (form.thumbnail ?? posts.last?.values.thumbnail).map { folder.appending(path: $0) }
     }
 }

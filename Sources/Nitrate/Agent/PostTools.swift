@@ -32,7 +32,7 @@ extension AgentTools {
             description: """
                 Changes the given fields of the form a channel video is posted to YouTube with, leaves the others as they are, \
                 and gives the whole form. `notYet` in it says what still keeps the video from being posted. It works before the \
-                video is made too, but not once it is posted. It does not post anything.
+                video is made too, but not while it is being uploaded or once it is posted. It does not post anything.
                 """,
             input: input(
                 [
@@ -96,6 +96,9 @@ extension AgentTools {
                 throw refusal("The video is for \"Other\", which has no form. update_video gives it to a channel.")
             }
             if video.status == .posted { throw refusal("The video is posted already.") }
+            if model.library.isUploading(video.id) {
+                throw refusal("The video is being uploaded. Its form can be changed once the user has cancelled the upload.")
+            }
 
             let title: String? = try arguments.optional("title")
             let description: String? = try arguments.optional("description")
@@ -141,7 +144,9 @@ extension AgentTools {
             let thumbnail = try await thumbnail(path, moment, of: video)
 
             // The user can have moved or posted it in the meantime.
-            guard let now = model.library.video(video.id), now.owner == video.owner, now.status != .posted else {
+            guard let now = model.library.video(video.id), now.owner == video.owner, now.status != .posted,
+                !model.library.isUploading(video.id)
+            else {
                 throw refusal("The video was moved, posted or deleted in the meantime.")
             }
             try model.library.setForm(video.id) { form in
@@ -160,7 +165,7 @@ extension AgentTools {
                 if let embedding { form.embedding = embedding }
                 if let licence { form.licence = licence }
             }
-            return .json(FormAnswer(try arguments.video(model.library), on: model.channels.channel(id)))
+            return .json(FormAnswer(try arguments.video(model.library), model))
         }
     }
 

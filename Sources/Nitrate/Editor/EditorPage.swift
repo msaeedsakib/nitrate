@@ -40,8 +40,8 @@ struct EditorPage: View {
                 Button("Save as MP4…", systemImage: "square.and.arrow.down") { Task { await save() } }
                     .help("Save as MP4…")
                 if video.owner != .other {
-                    Button("Post to YouTube…", systemImage: "paperplane") { model.page = .form(video.id) }
-                        .help("Post to YouTube…")
+                    let title = video.status == .posted ? "YouTube details…" : "Post to YouTube…"
+                    Button(title, systemImage: "paperplane") { model.page = .form(video.id) }.help(title)
                 }
             }
         }
@@ -131,7 +131,7 @@ private struct OpenVideo: View {
                     Divider()
                     VStack(spacing: 0) {
                         SidePanel(session: session, preview: preview).frame(maxHeight: .infinity)
-                        Saves(video: editor.video, tallest: place.size.height * 0.28)
+                        VideoJobs(video: editor.video, tallest: place.size.height * 0.28)
                     }
                     .frame(width: 260)
                     .contentShape(.rect)

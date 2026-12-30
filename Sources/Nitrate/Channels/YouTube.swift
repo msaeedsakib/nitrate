@@ -277,14 +277,14 @@ final class YouTube: Sendable {
         }
     }
 
-    private static func accepted(_ data: Data, _ response: HTTPURLResponse) throws -> Data {
+    static func accepted(_ data: Data, _ response: HTTPURLResponse) throws -> Data {
         if 200..<300 ~= response.statusCode { return data }
         let failure = Failure(data, response)
         throw YouTubeProblem.refused(
             status: response.statusCode, reason: failure.reason ?? "", message: failure.message ?? "")
     }
 
-    private static func read<Answer: Decodable>(_ type: Answer.Type, in data: Data) throws -> Answer {
+    static func read<Answer: Decodable>(_ type: Answer.Type, in data: Data) throws -> Answer {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {

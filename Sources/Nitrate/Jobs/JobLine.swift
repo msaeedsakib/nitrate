@@ -20,6 +20,7 @@ final class JobLine {
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private let places: Places
     @ObservationIgnored let library: Library
+    @ObservationIgnored let channels: Channels
     @ObservationIgnored private let steps: [JobType: any JobStep]
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let clones: URL
@@ -28,13 +29,17 @@ final class JobLine {
         var jobs: [Job]
     }
 
-    init(places: Places, library: Library, steps: [JobType: any JobStep] = [.save: SaveStep()]) {
+    init(
+        places: Places, library: Library, channels: Channels, steps: [JobType: any JobStep] = [.save: SaveStep()]
+    ) {
         self.places = places
         self.library = library
+        self.channels = channels
         self.steps = steps
         file = places.support.appending(path: "jobs.json")
         clones = places.support.appending(path: "jobs", directoryHint: .isDirectory)
         jobs = (try? JSONFile.read(Stored.self, from: file))?.jobs ?? []
+        library.isUploading = { [weak self] id in self?.running(for: id).contains { $0.type == .upload } ?? false }
     }
 
     // MARK: What is in the line
@@ -46,6 +51,20 @@ final class JobLine {
 
     func failed(_ type: JobType, for video: UUID) -> Job? {
         jobs.last { $0.video == video && $0.type == type && $0.state == .failed }
+    }
+
+    /// Everything that keeps a video from being posted with these values. A channel that needs sign-in does not, since the
+    /// upload waits for it.
+    func problems(of video: Video, with form: FormValues, now: Date = .now) -> [FormProblem] {
+        var problems: [FormProblem] = []
+        if video.current == nil { problems.append(.notMade) }
+        if let id = video.owner.channel {
+            if channels.channel(id).map({ $0.status == .removed }) ?? true { problems.append(.channelRemoved) }
+        } else {
+            problems.append(.noChannel)
+        }
+        if library.isUploading(video.id) { problems.append(.queued) }
+        return problems + form.problems(now: now)
     }
 
     /// The folder a job's clone is in, laid out like that of a video.
@@ -85,9 +104,31 @@ final class JobLine {
         return job
     }
 
-    /// Puts a failed job at the end of the line, with the video as it is now.
+    /// Posts the video as it is now to its channel. A failed upload of the same video is taken off.
+    @discardableResult
+    func upload(_ id: UUID, form: FormValues) throws -> Job {
+        guard let video = library.video(id) else { throw Library.Problem.noSuchVideo }
+        let problems = problems(of: video, with: form)
+        guard problems.isEmpty else { throw NotPostable(problems: problems) }
+        let upload = Job(
+            type: .upload, video: id, form: form, channel: video.owner.channel,
+            language: channels.identity(of: video.owner)?.language)
+        return try add(upload, replacing: [failed(.upload, for: id)].compactMap(\.self))
+    }
+
+    /// Takes off the failed upload of a video. The form stays.
+    func dropFailedUpload(of video: UUID) {
+        if let job = failed(.upload, for: video) { end(job.id, .cancelled) }
+    }
+
+    /// Puts a failed job at the end of the line, with the video and its form as they are now.
     func retry(_ id: UUID) throws {
         guard let job = jobs.first(where: { $0.id == id && $0.state == .failed }) else { return }
+        if job.type == .upload {
+            guard let video = library.video(job.video) else { throw Library.Problem.noSuchVideo }
+            try upload(video.id, form: video.formValues(on: video.owner.channel.flatMap(channels.channel)))
+            return
+        }
         var again = job
         (again.state, again.progress, again.reason, again.added) = (.waiting, 0, nil, .now)
         try add(again, replacing: [job])
@@ -198,7 +239,7 @@ final class JobLine {
             return activity = nil
         }
         if activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Making a video file")
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Saving or uploading a video")
         }
         change(job.id) { $0.state = .making }
         current = (job.id, Task {
@@ -213,7 +254,7 @@ final class JobLine {
         })
     }
 
-    private static func reason(_ error: any Error) -> String {
+    static func reason(_ error: any Error) -> String {
         // What went wrong is only in the second part, such as "Disk Full" and "There is not enough available space …".
         if let error = error as? AVError, let more = (error as NSError).localizedFailureReason {
             return "\(error.localizedDescription). \(more)"

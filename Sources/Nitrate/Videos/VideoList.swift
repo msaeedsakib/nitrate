@@ -81,12 +81,13 @@ private struct VideoRow: View {
                 Text(video.name).font(.headline)
                 Text(model.channels.name(of: video.owner)).foregroundStyle(.secondary)
             }
+            .layoutPriority(1)
             Spacer()
-            if model.line.failed(.save, for: video.id) != nil {
-                Label("Save failed", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .fixedSize()
-                    .padding(.trailing, 8)
+            if let failed = model.line.failed(.upload, for: video.id) {
+                failure("Upload failed", because: failed.reason)
+            }
+            if let failed = model.line.failed(.save, for: video.id) {
+                failure("Save failed", because: failed.reason)
             }
             Group {
                 Text(video.status.title).frame(width: 100, alignment: .leading)
@@ -100,6 +101,17 @@ private struct VideoRow: View {
             Button("Open", action: open)
             FolderItems(folder: video.folder, delete: delete)
         }
+    }
+
+    /// The reason takes only the room that the names leave.
+    private func failure(_ title: String, because reason: String?) -> some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Label(title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).fixedSize()
+            if let reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: 260, alignment: .trailing)
+        .padding(.trailing, 8)
+        .help(reason ?? title)
     }
 
     private func open() {

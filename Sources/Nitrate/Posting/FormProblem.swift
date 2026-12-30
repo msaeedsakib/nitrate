@@ -2,7 +2,7 @@ import Foundation
 
 /// What keeps a video from being posted.
 enum FormProblem: Sendable {
-    case notMade, channelRemoved
+    case notMade, noChannel, channelRemoved, queued
     case noTitle, titleTooLong, titleSymbols
     case descriptionTooLong, descriptionSymbols
     case tagsTooLong
@@ -11,7 +11,9 @@ enum FormProblem: Sendable {
     var text: String {
         switch self {
         case .notMade: "Your agent needs to make the video before you can post it."
+        case .noChannel: "Choose a channel to post this video to YouTube."
         case .channelRemoved: "This channel was removed. Reconnect it to post this video."
+        case .queued: "This video is already in the upload queue."
         case .noTitle: "Enter a title."
         case .titleTooLong: "Keep the title to 100 characters or fewer."
         case .titleSymbols: "Remove any < or > characters from the title."
@@ -22,6 +24,13 @@ enum FormProblem: Sendable {
         case .dateNotPublic: "Only public videos can be scheduled."
         }
     }
+}
+
+/// A video could not be posted, with everything that is wrong.
+struct NotPostable: LocalizedError {
+    let problems: [FormProblem]
+
+    var errorDescription: String? { problems.map(\.text).joined(separator: "\n") }
 }
 
 /// How YouTube counts: in characters of Unicode, so that a simple emoji is one.
@@ -60,15 +69,6 @@ extension Video {
             values.playlists = values.playlists.compactMap { chosen in there.first { $0.id == chosen.id } }
         }
         return values
-    }
-
-    /// Everything that keeps the video from being posted to its channel. One that needs sign-in does not, since the upload
-    /// waits for it.
-    func formProblems(on channel: Channel?, now: Date = .now) -> [FormProblem] {
-        var problems: [FormProblem] = []
-        if current == nil { problems.append(.notMade) }
-        if channel == nil || channel?.status == .removed { problems.append(.channelRemoved) }
-        return problems + formValues(on: channel).problems(now: now)
     }
 }
 

@@ -22,18 +22,26 @@ final class Library {
     @ObservationIgnored var moved: [(UUID) -> Void] = []
     /// Called after a video got another thumbnail, or none.
     @ObservationIgnored var gotThumbnail: [(UUID) -> Void] = []
+    /// Whether an upload of the video waits or runs. Neither its owner nor its form can be changed then. The line of jobs
+    /// answers it.
+    @ObservationIgnored var isUploading: (UUID) -> Bool = { _ in false }
 
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let trash: URL?
     @ObservationIgnored private var watch: FolderWatch?
 
     enum Problem: LocalizedError, Equatable {
-        case noName, noSuchVideo, fixedKindOrShape
+        case noName, noSuchVideo, fixedKindOrShape, uploading
         /// With the reason from `canMove`.
         case cannotMove(String)
 
         var errorDescription: String? {
-            if case .cannotMove(let reason) = self { reason } else { nil }
+            switch self {
+            case .noName, .noSuchVideo, .fixedKindOrShape: nil
+            case .uploading:
+                "Cancel the upload to change these details. You can keep editing the video, but those edits won’t be in this upload."
+            case .cannotMove(let reason): reason
+            }
         }
     }
 
@@ -120,7 +128,8 @@ final class Library {
 
     /// Why a video has to stay with its owner, or nothing when it can be moved.
     func canMove(_ video: Video) -> String? {
-        video.status == .posted ? "You can’t move a video once it’s been posted." : nil
+        if video.status == .posted { return "You can’t move a video once it’s been posted." }
+        return isUploading(video.id) ? "Cancel the upload before moving this video." : nil
     }
 
     func delete(_ id: UUID) async throws {

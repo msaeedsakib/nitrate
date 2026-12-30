@@ -110,8 +110,9 @@ struct FormValues: Hashable, Codable, Sendable {
 }
 
 extension Library {
-    /// Changes what is set for posting a video, and writes it to disk at once.
+    /// Changes what is set for posting a video, and writes it to disk at once. While an upload is in the line it throws.
     func setForm(_ id: UUID, _ change: (inout Form) throws -> Void) throws {
+        if isUploading(id) { throw Problem.uploading }
         try update(id) { try change(&$0.form) }
     }
 }

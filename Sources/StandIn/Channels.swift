@@ -109,6 +109,8 @@ extension StandIn {
             return .refusal(401, "authError", "Invalid Credentials")
         }
         switch (request.method, request.path) {
+        case ("POST", "/upload/youtube/v3/videos"): return startUpload(request, to: id ?? "", behavior)
+        case ("PUT", "/upload/youtube/v3/videos"): return takePart(request)
         case ("GET", "/youtube/v3/channels") where request.query["mine"] == "true":
             // An account without a channel gets an answer without `items`.
             guard let channel = behavior.channels.first(where: { $0.id == id }) else {

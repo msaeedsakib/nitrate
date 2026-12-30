@@ -54,7 +54,9 @@ final class AppModel {
         channels = Channels(places: places, youtube: youtube)
         styles = Styles(places: places, library: library, channels: channels)
         pictures = Pictures(places: places, library: library)
-        line = JobLine(places: places, library: library)
+        line = JobLine(
+            places: places, library: library, channels: channels,
+            steps: [.save: SaveStep(), .upload: UploadStep(youtube: youtube)])
         agentServer = AgentServer(port: places.port)
         models = Models(places: places)
         media = MediaMaker(places: places, google: models.google, library: library)
@@ -64,6 +66,7 @@ final class AppModel {
         library.moved.append { [weak self] id in
             if self?.page == .form(id), self?.library.video(id)?.owner == .other { self?.page = .video(id) }
         }
+        library.moved.append { [weak self] id in self?.line.dropFailedUpload(of: id) }
         library.leaving.append { [weak self] id in await self?.line.cancelAll(of: id) }
         library.gone.append { [weak self] id in Task { await self?.line.cancelAll(of: id) } }
         library.beforeTakingIn.append { [weak self] id in

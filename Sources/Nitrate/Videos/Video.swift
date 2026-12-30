@@ -96,6 +96,8 @@ struct Video: Hashable, Identifiable, Sendable {
     var saved: [SavedFile] = []
     /// What is set for posting it. In "Other" it is kept and not shown.
     var form = Form()
+    /// The newest one is the last one here.
+    var posts: [Post] = []
 
     /// Where the video is. Not stored, since the folder can be moved.
     var folder: URL
@@ -106,7 +108,8 @@ struct Video: Hashable, Identifiable, Sendable {
 
 extension Video: Codable {
     private enum CodingKeys: CodingKey {
-        case id, name, owner, kind, shape, request, style, status, created, files, current, versions, work, saved, form
+        case id, name, owner, kind, shape, request, style, status, created, files, current, versions, work, saved, form,
+            posts
     }
 
     /// A field added later is read with `decodeIfPresent` and a starting value, so that older files still open.
@@ -127,6 +130,7 @@ extension Video: Codable {
         work = try fields.decodeIfPresent([WorkInfo].self, forKey: .work) ?? []
         saved = try fields.decodeIfPresent([SavedFile].self, forKey: .saved) ?? []
         form = try fields.decodeIfPresent(Form.self, forKey: .form) ?? Form()
+        posts = try fields.decodeIfPresent([Post].self, forKey: .posts) ?? []
         folder = URL(filePath: "/")
     }
 }

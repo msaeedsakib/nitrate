@@ -24,6 +24,7 @@ final class JobLineTests {
     private let home = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     private lazy var places = Places(home: home)
     private lazy var library = Library(places: places)
+    private lazy var channels = Channels(places: places, youtube: YouTube(places: places))
     /// Where the files go. Nothing else is in it.
     private lazy var folder = places.downloads
 
@@ -79,7 +80,7 @@ final class JobLineTests {
     @Test func savesRunOneAfterTheOther() async throws {
         let video = try makeVideo(strip(0.1))
         let gate = Gate()
-        let line = JobLine(places: places, library: library, steps: [.save: gate])
+        let line = JobLine(places: places, library: library, channels: channels, steps: [.save: gate])
         let names = ["1.mp4", "2.mp4", "3.mp4"]
         for name in names { try line.save(video, to: place(name)) }
         try await wait { !gate.log.isEmpty }
@@ -94,7 +95,7 @@ final class JobLineTests {
     /// The Mac's save window asks only about a file that is there when the user chooses the place.
     @Test func aSaveReplacesOnlyAFileTheUserWasAskedAbout() async throws {
         let video = try makeVideo(strip(0.1))
-        let line = JobLine(places: places, library: library)
+        let line = JobLine(places: places, library: library, channels: channels)
         try line.save(video, to: place("1.mp4"))
         try change(video, to: strip(0.2))
         try line.save(video, to: place("1.mp4"))
@@ -126,7 +127,7 @@ final class JobLineTests {
 
     @Test func aCancelledSaveLeavesNothingAndTheNextOneStarts() async throws {
         let video = try makeVideo(long)
-        let line = JobLine(places: places, library: library)
+        let line = JobLine(places: places, library: library, channels: channels)
         let first = try line.save(video, to: place("1.mp4"))
         try change(video, to: strip(0.1))
         try line.save(video, to: place("2.mp4"))
@@ -141,14 +142,14 @@ final class JobLineTests {
 
     @Test func unfinishedSavesAreMadeWhenTheAppOpensAgain() async throws {
         let video = try makeVideo(strip(0.1))
-        let ended = JobLine(places: places, library: library, steps: [.save: Gate()])
+        let ended = JobLine(places: places, library: library, channels: channels, steps: [.save: Gate()])
         let first = try ended.save(video, to: place("1.mp4"))
         try ended.save(video, to: place("2.mp4"))
         try Data("Half a file".utf8).write(to: place(".\(first.id.uuidString).mp4"))
 
         let gate = Gate()
         gate.isOpen = true
-        let line = JobLine(places: places, library: library, steps: [.save: gate])
+        let line = JobLine(places: places, library: library, channels: channels, steps: [.save: gate])
         #expect(line.jobs.map(\.state) == [.making, .waiting])
         line.resume()
         try await wait { line.jobs.isEmpty }
@@ -159,7 +160,7 @@ final class JobLineTests {
 
     @Test func aNewSaveTakesThePlaceOfAFailedOne() async throws {
         let video = try makeVideo(broken)
-        let line = JobLine(places: places, library: library)
+        let line = JobLine(places: places, library: library, channels: channels)
         for name in ["1.mp4", "2.mp4"] {
             try line.save(video, to: place(name))
             #expect(line.failed(.save, for: video) == nil)
@@ -181,7 +182,7 @@ final class JobLineTests {
     func onlyAVideoForOtherBecomesSaved(owner: Owner, before: Status, after: Status) async throws {
         let id = try makeVideo(strip(0.1))
         try library.update(id) { ($0.owner, $0.status) = (owner, before) }
-        let line = JobLine(places: places, library: library)
+        let line = JobLine(places: places, library: library, channels: channels)
         try line.save(id, to: place("1.mp4"))
         try await wait { line.jobs.isEmpty }
         let video = try #require(Library(places: places).video(id))
@@ -191,7 +192,7 @@ final class JobLineTests {
 
     @Test func aSaveIntoAFolderThatIsGoneFails() async throws {
         let video = try makeVideo(strip(0.1))
-        let line = JobLine(places: places, library: library)
+        let line = JobLine(places: places, library: library, channels: channels)
         let job = try line.save(video, to: place("Gone/1.mp4"))
         #expect(await line.outcome(of: job.id) == .failed("The folder “Gone” doesn’t exist."))
         #expect(line.failed(.save, for: video)?.id == job.id)

@@ -49,7 +49,7 @@ struct VideoAnswer: Encodable {
         making = model.media.jobs.filter { $0.video == video.id }.map(\.name)
         saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
         jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
-        form = video.owner.channel.map { FormAnswer(video, on: model.channels.channel($0)) }
+        form = video.owner == .other ? nil : FormAnswer(video, model)
         self.contents = contents
     }
 }
@@ -76,8 +76,9 @@ struct FormAnswer: Encodable {
     /// What still keeps the video from being posted.
     let notYet: [String]
 
-    init(_ video: Video, on channel: Channel?) {
-        let values = video.formValues(on: channel)
+    @MainActor
+    init(_ video: Video, _ model: AppModel) {
+        let values = video.formValues(on: video.owner.channel.flatMap(model.channels.channel))
         title = values.title
         description = values.description
         tags = values.tags
@@ -92,7 +93,7 @@ struct FormAnswer: Encodable {
         paidPromotion = values.paidPromotion
         embedding = values.embedding
         licence = values.licence
-        notYet = video.formProblems(on: channel).map { $0 == .notMade ? "The video is not made yet." : $0.text }
+        notYet = model.line.problems(of: video, with: values).map { $0 == .notMade ? "The video is not made yet." : $0.text }
     }
 }
 

@@ -7,8 +7,8 @@ import Synchronization
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
 /// account without a channel, `denies`, `token-life=<seconds>`, `renames=<channel ID>:<name>`, `playlists=<count>` and
-/// `writes=<text>|<text>`; what is left out is as at the start. `revokes=<channel ID>` ends the sign-ins of a channel once.
-/// `GET /standin` lists what was sent.
+/// `writes=<text>|<text>` and `refuses-uploads=<text>`; what is left out is as at the start. `revokes=<channel ID>` ends the
+/// sign-ins of a channel once. `GET /standin` lists what was sent, and `GET /standin?video=<ID>` gives the file of a video.
 public final class StandIn: Sendable {
     public struct Behavior: Sendable {
         /// Keys that are not accepted.
@@ -44,6 +44,8 @@ public final class StandIn: Sendable {
         public var playlists = 3
         /// The texts that are written next, in this order. Tags have commas between them.
         public var writes: [String] = []
+        /// Why YouTube takes no video.
+        public var refusesUploads: String?
 
         public init() {}
     }
@@ -71,6 +73,8 @@ public final class StandIn: Sendable {
         /// The words of the voice-over that was made last.
         var words: [[String: String]] = []
         var signIns = SignIns()
+        var uploads: [String: Upload] = [:]
+        var videos: [Video] = []
     }
 
     let state = Mutex(State())
@@ -100,6 +104,9 @@ public final class StandIn: Sendable {
     private func answer(_ request: Request) async -> Response {
         if request.path == "/standin" { return control(request) }
         let behavior = state.withLock { state in
+            var request = request
+            // The parts of a video would only fill the memory. They are in `videos`.
+            if request.method == "PUT" { request.body = Data() }
             state.requests.append(request)
             return state.behavior
         }
@@ -116,7 +123,7 @@ public final class StandIn: Sendable {
         case ("GET", "/auth"): return signInPage(request, behavior)
         case ("POST", "/token"): return token(request, behavior)
         case ("GET", "/pictures/\(name)"): return channelPicture(name, behavior)
-        case (_, let path) where path.hasPrefix("/youtube/"): return youtube(request, behavior)
+        case (_, let path) where path.hasPrefix("/youtube/") || path.hasPrefix("/upload/"): return youtube(request, behavior)
         default: break
         }
         guard let key = request.headers["x-goog-api-key"], !behavior.refuses.contains(key) else {
@@ -289,6 +296,10 @@ public final class StandIn: Sendable {
 
     private func control(_ request: Request) -> Response {
         if request.method == "GET" {
+            if let id = request.query["video"] {
+                guard let video = videos.first(where: { $0.id == id }) else { return Response(status: 404) }
+                return Response(status: 200, headers: ["Content-Type": "video/mp4"], body: .whole(video.file))
+            }
             return .json(200, requests.map {
                 [
                     "method": $0.method, "path": $0.path, "query": $0.query, "headers": $0.headers,
@@ -318,6 +329,7 @@ public final class StandIn: Sendable {
         }
         if let count = request.query["playlists"].flatMap({ Int($0) }) { behavior.playlists = count }
         if let texts = request.query["writes"] { behavior.writes = texts.split(separator: "|").map(String.init) }
+        behavior.refusesUploads = request.query["refuses-uploads"]
         if let channel = request.query["revokes"] { revoke(channel) }
         self.behavior = behavior
         return Response(status: 200)
