@@ -60,8 +60,8 @@
       })
     }
     if (clip.error) throw new Error(`${file(clip.currentSrc)} could not be played.`)
-    // None comes when the clip already shows the right one or has only sound.
-    await Promise.race([footage.get(clip), new Promise(done => setTimeout(done, 250))])
+    // None comes when the clip already shows the right one. On a busy Mac it can take most of a second.
+    if (clip.videoWidth) await Promise.race([footage.get(clip), new Promise(done => setTimeout(done, 1500))])
     footage.set(clip, null)
   }
   const arrivals = () => Promise.all([...footage.keys()].map(arrival))
