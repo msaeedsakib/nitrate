@@ -2,11 +2,12 @@ import Foundation
 import LocalHTTP
 import Synchronization
 
-/// A server on this Mac that answers in place of Google AI Studio, as far as the app uses it.
+/// A server on this Mac that answers in place of Google AI Studio, Google's sign-in and YouTube, as far as the app uses them.
 ///
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
-/// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare` and `page=<size>`; what is left out is as at
-/// the start. `GET /standin` lists what was sent.
+/// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
+/// account without a channel, `denies` and `token-life=<seconds>`; what is left out is as at the start. `GET /standin`
+/// lists what was sent.
 public final class StandIn: Sendable {
     public struct Behavior: Sendable {
         /// Keys that are not accepted.
@@ -31,17 +32,24 @@ public final class StandIn: Sendable {
         public var takes = Duration.zero
         /// Why what is made in the background fails.
         public var givesUp: String?
+        public var channels = Channel.first
+        /// The ID of the channel the user picks at Google, or nothing when their account has none.
+        public var picks: String? = Channel.first[0].id
+        /// Whether the user refuses at Google.
+        public var denies = false
+        /// How many seconds a token lasts that YouTube takes.
+        public var tokenLife = 3599
 
         public init() {}
     }
 
     /// Something that was made in the background.
-    private struct Work {
+    struct Work {
         let began = ContinuousClock.now
         let output: Output
     }
 
-    private struct Output {
+    struct Output {
         let type: String
         let mimeType: String
         let data: Data
@@ -49,7 +57,7 @@ public final class StandIn: Sendable {
         let isFile: Bool
     }
 
-    private struct State {
+    struct State {
         var behavior = Behavior()
         var requests: [Request] = []
         var works: [String: Work] = [:]
@@ -57,9 +65,10 @@ public final class StandIn: Sendable {
         var voices: [[String: String]] = []
         /// The words of the voice-over that was made last.
         var words: [[String: String]] = []
+        var signIns = SignIns()
     }
 
-    private let state = Mutex(State())
+    let state = Mutex(State())
     private let listener = Mutex<HTTPListener?>(nil)
 
     public init() {}
@@ -97,10 +106,17 @@ public final class StandIn: Sendable {
             }))
         }
         if let (status, reason) = behavior.failure { return .error(status, reason) }
+        let name = request.path.split(separator: "/").last.map(String.init) ?? ""
+        switch (request.method, request.path) {
+        case ("GET", "/auth"): return signInPage(request, behavior)
+        case ("POST", "/token"): return token(request, behavior)
+        case ("GET", "/pictures/\(name)"): return channelPicture(name, behavior)
+        case (_, let path) where path.hasPrefix("/youtube/"): return youtube(request, behavior)
+        default: break
+        }
         guard let key = request.headers["x-goog-api-key"], !behavior.refuses.contains(key) else {
             return .error(400, "API key not valid. Please pass a valid API key.")
         }
-        let name = request.path.split(separator: "/").last.map(String.init) ?? ""
         switch (request.method, request.path) {
         case ("GET", "/v1beta/models"): return models(request, behavior)
         case ("GET", "/v1beta/voices"): return voices(request, behavior)
@@ -267,6 +283,9 @@ public final class StandIn: Sendable {
         behavior.givesUp = request.query["gives-up"]
         behavior.givesBareSamples = request.query["bare"] != nil
         if let size = request.query["page"].flatMap({ Int($0) }) { behavior.pageSize = size }
+        if let picks = request.query["picks"] { behavior.picks = picks.isEmpty ? nil : picks }
+        behavior.denies = request.query["denies"] != nil
+        if let life = request.query["token-life"].flatMap({ Int($0) }) { behavior.tokenLife = life }
         self.behavior = behavior
         return Response(status: 200)
     }

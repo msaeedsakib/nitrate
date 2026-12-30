@@ -43,7 +43,7 @@ final class Models {
         chosen = preferences.dictionary(forKey: "chosenModels") as? [String: String] ?? [:]
         keyState = preferences.bool(forKey: "googleKeyUnchecked") ? .unchecked : .works
         do {
-            ending = try keychain.read(Self.entry).map(Self.ending)
+            ending = try keychain.read(Self.entry).map(Keychain.ending)
         } catch {
             keychainProblem = error.localizedDescription
         }
@@ -76,7 +76,7 @@ final class Models {
 
     private func keep(_ key: String) throws {
         try keychain.write(Self.entry, key)
-        ending = Self.ending(of: key)
+        ending = Keychain.ending(of: key)
         keychainProblem = nil
         forgetReading()
     }
@@ -88,8 +88,6 @@ final class Models {
         wasRead = false
         failure = nil
     }
-
-    private static func ending(of key: String) -> String { String(key.suffix(min(4, key.count / 2))) }
 
     // MARK: The list
 

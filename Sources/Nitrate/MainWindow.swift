@@ -13,6 +13,14 @@ struct MainWindow: View {
         }
         .frame(minWidth: 860, minHeight: 560)
         .alert("Couldn’t save your changes", because: $model.notSaved)
+        .alert("Couldn’t connect the channel", because: $model.notConnected)
+        .alert(
+            model.signedIn ?? "",
+            isPresented: Binding(get: { model.signedIn != nil }, set: { if !$0 { model.signedIn = nil } })
+        ) {}
+        .sheet(isPresented: Binding(get: { model.channels.isConnecting }, set: { _ in })) {
+            WaitingForGoogle(channels: model.channels)
+        }
         .environment(model)
     }
 }
@@ -55,7 +63,7 @@ private struct PageView: View {
         switch page {
         case .allVideos: VideoList(owner: nil).navigationTitle("All videos")
         case .other: VideoList(owner: .other).navigationTitle("Other")
-        case .channels: Color.clear.navigationTitle("Channels")
+        case .channels: ChannelList().navigationTitle("Channels")
         case .styles: StyleList().navigationTitle("Styles")
         case .connectAgent: ConnectAgent().navigationTitle("Connect an agent")
         case .newVideo(let channel): VideoFields(video: nil, channel: channel)
@@ -65,7 +73,8 @@ private struct PageView: View {
             } else {
                 VideoFields(video: id)
             }
-        case .form, .channel: Color.clear.navigationTitle("")
+        case .channel(let id): Color.clear.navigationTitle(model.channels.channel(id)?.name ?? "")
+        case .form: Color.clear.navigationTitle("")
         }
     }
 }

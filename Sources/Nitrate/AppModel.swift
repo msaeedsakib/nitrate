@@ -24,12 +24,23 @@ final class AppModel {
     let agentServer: AgentServer
     let models: Models
     let media: MediaMaker
+    let youtube: YouTube
+    let channels: Channels
     var page = Page.allVideos
     var editor: Editor?
     /// Why the last edits could not be written.
     var notSaved: String?
     /// The user's files that could not be copied into a video, until its page is left.
     var notCopied: [UUID: [(file: URL, reason: String)]] = [:]
+    /// Why no channel was connected.
+    var notConnected: String?
+    /// What a sign-in did, when the page that is open does not show it.
+    var signedIn: String?
+    /// Goes up when the settings have to show the Google API client.
+    private(set) var clientAsked = 0
+    /// Brings the main window to the front, over other apps too.
+    @ObservationIgnored var comeToFront: () -> Void = {}
+    @ObservationIgnored var showSettings: () -> Void = {}
 
     init(places: Places) {
         self.places = places
@@ -40,6 +51,8 @@ final class AppModel {
         agentServer = AgentServer(port: places.port)
         models = Models(places: places)
         media = MediaMaker(places: places, google: models.google, library: library)
+        youtube = YouTube(places: places)
+        channels = Channels(places: places, youtube: youtube)
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
         }
@@ -54,5 +67,27 @@ final class AppModel {
         line.beforeCloning = { [weak self] id in
             if self?.editor?.video == id { try self?.editor?.session?.write() }
         }
+    }
+
+    /// Has the user connect a channel, or sign in again to one that is there.
+    func connectChannel(again before: Channel? = nil) async {
+        do {
+            let connected = try await channels.connect()
+            let name = channels.channel(connected.id)?.name ?? ""
+            if let before, before.id != connected.id {
+                signedIn = "You chose “\(name)” at Google. The sign-in for “\(before.name)” hasn’t changed."
+            } else if case .renewed = connected {
+                signedIn = "You’re signed in to “\(name)” again."
+            }
+            if case .renewed = connected {} else { page = .channel(connected.id) }
+        } catch ConnectProblem.noClient {
+            clientAsked += 1
+            return showSettings()
+        } catch is CancellationError {
+            return
+        } catch {
+            notConnected = error.localizedDescription
+        }
+        comeToFront()
     }
 }

@@ -5,11 +5,17 @@ struct SettingsWindow: View {
     let model: AppModel
 
     var body: some View {
-        Form {
-            KeySection(models: model.models)
-            ModelsSection(models: model.models)
+        ScrollViewReader { scroll in
+            Form {
+                KeySection(models: model.models)
+                ModelsSection(models: model.models)
+                ClientSection(channels: model.channels).id("client")
+            }
+            .formStyle(.grouped)
+            .onChange(of: model.clientAsked, initial: true) {
+                if model.clientAsked > 0 { scroll.scrollTo("client", anchor: .top) }
+            }
         }
-        .formStyle(.grouped)
         .frame(minWidth: 480, minHeight: 400)
         .navigationTitle("Settings")
     }
@@ -205,7 +211,7 @@ private struct ModelRow: View {
     }
 }
 
-private struct Warning: View {
+struct Warning: View {
     let text: String
 
     var body: some View {
