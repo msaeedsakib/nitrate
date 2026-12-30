@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  i { position: absolute; inset: 0 auto; background: #fff }
+</style>
+<script>
+  // Every caption is a strip that begins and ends at its times, with 100 pixels for a second.
+  window.scene = {
+    set(name, captions) {
+      if (name !== 'captions') return
+      document.body.replaceChildren(...captions.map(({ from, to }) => {
+        const strip = document.createElement('i')
+        strip.style.left = `${from * 100}px`
+        strip.style.width = `${(to - from) * 100}px`
+        return strip
+      }))
+    }
+  }
+</script>

@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+<title>Nitrate • macOS</title>
+<defs>
+  <radialGradient id="rose" cx=".23" cy=".12" r=".99">
+    <stop stop-color="#ffc559"/><stop offset=".33" stop-color="#ff4c38"/><stop offset=".7" stop-color="#fc0764"/><stop offset="1" stop-color="#bb0096"/>
+  </radialGradient>
+  <radialGradient id="iris" cx=".17" cy=".82" r=".92">
+    <stop stop-color="#59baff"/><stop offset=".36" stop-color="#3144ff"/><stop offset=".75" stop-color="#5211df"/><stop offset="1" stop-color="#31079e"/>
+  </radialGradient>
+  <radialGradient id="lagoon" cx=".87" cy=".25" r=".92">
+    <stop stop-color="#79ffe0"/><stop offset=".34" stop-color="#00e5ee"/><stop offset=".73" stop-color="#0090ff"/><stop offset="1" stop-color="#3734ff"/>
+  </radialGradient>
+  <linearGradient id="purple" x1="0" y1=".5" x2=".87" y2=".5">
+    <stop stop-color="#ea16fe"/><stop offset=".39" stop-color="#9709e3"/><stop offset=".75" stop-color="#6100a9"/><stop offset="1" stop-color="#59009c"/>
+  </linearGradient>
+  <linearGradient id="hibiscus" x1=".82" y1=".22" x2=".48" y2=".88">
+    <stop stop-color="#ff84bf"/><stop offset=".24" stop-color="#ff2d96"/><stop offset=".72" stop-color="#c506e8"/><stop offset="1" stop-color="#9f07fd"/>
+  </linearGradient>
+  <linearGradient id="azure" x1=".6" y1=".48" x2=".8" y2=".99">
+    <stop stop-color="#2017b1"/><stop offset=".54" stop-color="#1621f3"/><stop offset="1" stop-color="#2163ff"/>
+  </linearGradient>
+  <radialGradient id="volume" cx=".5" cy=".5" r=".5">
+    <stop offset=".72" stop-color="#110257" stop-opacity="0"/><stop offset=".94" stop-color="#110257" stop-opacity=".13"/>
+    <stop offset=".978" stop-color="#19055e" stop-opacity=".28"/><stop offset="1" stop-color="#130048" stop-opacity=".66"/>
+  </radialGradient>
+  <linearGradient id="bevel" x1=".25" y1="0" x2=".75" y2="1">
+    <stop stop-color="#fff"/><stop offset=".19" stop-color="white" stop-opacity=".25"/><stop offset=".48" stop-color="#fff" stop-opacity=".07"/>
+    <stop offset=".84" stop-color="#fff" stop-opacity=".13"/><stop offset="1" stop-color="#fff" stop-opacity=".8"/>
+  </linearGradient>
+  <linearGradient id="glint" x1=".3" x2=".68" y2="1">
+    <stop stop-color="#fff"/><stop offset=".25" stop-color="#fff" stop-opacity=".18"/><stop offset=".46" stop-color="#fff" stop-opacity="0"/>
+    <stop offset=".76" stop-color="white" stop-opacity=".08"/><stop offset="1" stop-color="white" stop-opacity=".6"/>
+  </linearGradient>
+  <radialGradient id="flare">
+    <stop stop-color="white"/><stop offset=".25" stop-color="white" stop-opacity=".51"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+  </radialGradient>
+  <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="30"/></filter>
+  <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="11"/></filter>
+  <filter id="fine" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+  <!-- Equilateral arrangement, 163 units from the optical axis -->
+  <circle id="a" cx="411" cy="371" r="254"/>
+  <circle id="b" cx="411" cy="653" r="254"/>
+  <circle id="c" cx="655" cy="512" r="254"/>
+  <clipPath id="silhouette"><use xlink:href="#a"/><use xlink:href="#b"/><use xlink:href="#c"/></clipPath>
+  <clipPath id="surface" transform="translate(-13 -6)"><use xlink:href="#a"/><use xlink:href="#b"/><use xlink:href="#c"/></clipPath>
+  <clipPath id="pink"><use xlink:href="#a"/></clipPath>
+  <clipPath id="blue"><use xlink:href="#b"/></clipPath>
+  <clipPath id="cyan"><use xlink:href="#c"/></clipPath>
+  <g id="aperture" clip-path="url(#pink)"><g clip-path="url(#blue)"><use xlink:href="#c"/></g></g>
+  <g id="glass">
+    <circle r="254" fill="url(#volume)"/>
+    <circle r="248" stroke="url(#bevel)" stroke-width="9" fill="none"/>
+    <circle r="238" stroke="url(#glint)" stroke-width="2.5" fill="none"/>
+    <path d="M-230 -47A235 235 0 0 1 93 -216" fill="none" stroke="url(#glint)" stroke-width="9" opacity=".45" filter="url(#fine)"/>
+    <path d="M-199 -143A245 245 0 0 1 -66 -236" fill="none" stroke="white" stroke-width="4" stroke-linecap="round" opacity=".95"/>
+    <path d="M-221 -86C-164 -233 -12 -256 85 -212C-85 -226 -159 -155 -221 -86" fill="#fff" opacity=".23" filter="url(#fine)"/>
+    <path d="M-51 221A227 227 0 0 0 220 56" fill="none" stroke="white" opacity=".32" filter="url(#soft)" stroke-width="17"/>
+  </g>
+  <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".81" numOctaves="3" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+  <!-- Continuous corners, 824 px face on the 1024 unit icon grid. -->
+  <path id="tile" d="M348 100H676
+    C761 100 805 100 848 128 C867 140 884 157 896 176 C924 219 924 263 924 348
+    V676 C924 761 924 805 896 848 C884 867 867 884 848 896 C805 924 761 924 676 924
+    H348 C263 924 219 924 176 896 C157 884 140 867 128 848 C100 805 100 761 100 676
+    V348 C100 263 100 219 128 176 C140 157 157 140 176 128 C219 100 263 100 348 100Z"/>
+  <clipPath id="face"><use xlink:href="#tile"/></clipPath>
+  <linearGradient id="porcelain" x1=".32" y1="0" x2=".68" y2="1">
+    <stop stop-color="#ffffff"/><stop offset=".42" stop-color="#f3f7ff"/>
+    <stop offset=".85" stop-color="#dee6fa"/><stop offset="1" stop-color="#cedaf4"/>
+  </linearGradient>
+  <linearGradient id="rim" x1=".36" y1="0" x2=".64" y2="1">
+    <stop stop-color="#fff"/><stop offset=".28" stop-color="#fff" stop-opacity=".66"/>
+    <stop offset=".7" stop-color="#fff" stop-opacity=".24"/><stop offset="1" stop-color="#fff" stop-opacity=".8"/>
+  </linearGradient>
+  <filter id="ambient" x="-15%" y="-15%" width="130%" height="130%">
+    <feGaussianBlur stdDeviation="13"/>
+  </filter>
+</defs>
+<use xlink:href="#tile" y="12" fill="#0d1028" opacity=".25" filter="url(#ambient)"/>
+<use xlink:href="#tile" y="3" fill="#11152a" opacity=".21" filter="url(#fine)"/>
+<g clip-path="url(#face)">
+  <use xlink:href="#tile" fill="url(#porcelain)"/>
+  <use xlink:href="#tile" fill="none" stroke="#687fb1" stroke-width="22" opacity=".35" filter="url(#soft)"/>
+  <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="13"/>
+  <use xlink:href="#tile" fill="none" stroke="#485577" stroke-width="2" opacity=".22"/>
+  <!-- Optically centered trichrome mark. -->
+  <g transform="translate(69 61) scale(.875)">
+<g transform="translate(-13 -6)">
+  <g fill="#180848" transform="translate(7 28)" opacity=".33" filter="url(#blur)">
+    <use xlink:href="#a"/><use xlink:href="#b"/><use xlink:href="#c"/>
+  </g>
+  <g transform="translate(2 13)" opacity=".55" filter="url(#soft)">
+    <use xlink:href="#a" fill="#af254c"/><use xlink:href="#b" fill="#4220e3"/><use xlink:href="#c" fill="#008ec2"/>
+  </g>
+  <use xlink:href="#a" fill="url(#rose)"/>
+  <use xlink:href="#b" fill="url(#iris)"/>
+  <use xlink:href="#c" fill="url(#lagoon)"/>
+  <use xlink:href="#a" clip-path="url(#blue)" fill="url(#purple)"/>
+  <use xlink:href="#a" clip-path="url(#cyan)" fill="url(#hibiscus)"/>
+  <use xlink:href="#b" clip-path="url(#cyan)" fill="url(#azure)"/>
+  <g clip-path="url(#pink)" opacity=".24">
+    <use xlink:href="#b" fill="none" stroke="#550143" stroke-width="30" filter="url(#soft)"/>
+    <use xlink:href="#c" fill="none" stroke="#5a0347" stroke-width="28" filter="url(#soft)"/>
+  </g>
+  <g clip-path="url(#blue)" opacity=".34">
+    <use xlink:href="#c" fill="none" stroke="#220063" stroke-width="28" filter="url(#soft)"/>
+  </g>
+  <use xlink:href="#glass" x="411" y="371"/>
+  <use xlink:href="#glass" x="411" y="653"/>
+  <use xlink:href="#glass" x="655" y="512"/>
+  <g fill="url(#flare)" clip-path="url(#silhouette)">
+    <ellipse cx="286" cy="161" rx="76" ry="26" transform="rotate(-31 286 161)"/>
+    <ellipse cx="531" cy="301" rx="57" ry="18" transform="rotate(-31 531 301)"/>
+    <ellipse cx="236" cy="480" rx="61" ry="20" transform="rotate(-44 236 480)"/>
+  </g>
+  <use xlink:href="#aperture" fill="#e596ff" filter="url(#blur)"/>
+  <use xlink:href="#aperture" fill="white" filter="url(#soft)" opacity=".84"/>
+  <use xlink:href="#aperture" fill="white"/>
+</g>
+<rect width="1024" height="1024" filter="url(#grain)" clip-path="url(#surface)" opacity=".042" style="mix-blend-mode:overlay"/>
+  </g>
+</g>
+</svg>

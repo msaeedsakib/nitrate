@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="blocks.css">
+<div id="blocks"></div>
+<script src="blocks.js"></script>
+<script>
+  const frame = 1000 / 30
+  blocks.forEach((block, index) => {
+    const value = 2 ** index
+    // The sixth one ends at frame 64 and keeps nothing.
+    if (index === 5) block.animate({ background: ['#fff', '#fff'] }, { duration: 32 * frame, delay: 31.5 * frame })
+    else block.animate({ background: ['#000', '#fff', '#000'], easing: 'step-end' }, { duration: value * 2 * frame, delay: -frame / 2, iterations: Infinity })
+  })
+  window.scene = {}
+</script>
