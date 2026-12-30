@@ -2,13 +2,15 @@ import Foundation
 import LocalHTTP
 import Synchronization
 
-/// A server on this Mac that answers in place of Google AI Studio, Google's sign-in and YouTube, as far as the app uses them.
+/// A server on this Mac that answers in place of Google AI Studio, Google's sign-in, YouTube and GitHub, as far as the app uses
+/// them.
 ///
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
 /// account without a channel, `denies`, `token-life=<seconds>`, `renames=<channel ID>:<name>`, `playlists=<count>` and
 /// `writes=<text>|<text>`, `refuses-uploads=<text>`, `cuts-upload-at=<bytes>`, `says-late=<seconds>`, `processing`,
-/// `refuses-thumbnails=<text>`, `loses-playlists=<ID>,<ID>` and `refuses-changes=<text>`; what is left out is as at the start.
+/// `refuses-thumbnails=<text>`, `loses-playlists=<ID>,<ID>`, `refuses-changes=<text>`, `release=<tag>` with `notes=<text>` and
+/// `zip=<path of a file>`, and `zip-takes=<seconds>`; what is left out is as at the start.
 /// `revokes=<channel ID>` ends the sign-ins of a channel once, `forgets-uploads` the addresses of all uploads,
 /// `deletes=<video ID>` deletes a video, and `sets=<video ID>:<field>:<text>` changes a field of its `snippet`.
 /// `GET /standin` lists what was sent, `GET /standin?videos` the IDs of the videos it has, and `GET /standin?video=<ID>` gives
@@ -63,6 +65,10 @@ public final class StandIn: Sendable {
         public var refusesChanges: String?
         /// The IDs of playlists that were deleted on YouTube.
         public var lostPlaylists: Set<String> = []
+        /// The newest release of the app on GitHub.
+        public var release: Release?
+        /// How long the download of its file takes.
+        public var zipTakes = Duration.zero
 
         public init() {}
     }
@@ -133,6 +139,7 @@ public final class StandIn: Sendable {
         }
         try? await Task.sleep(for: behavior.delay)
         if behavior.breaksOff { return .brokenOff }
+        if request.path.hasPrefix("/repos/") || request.path.contains("/releases/") { return github(request, behavior) }
         if let (status, reason) = behavior.failure { return .error(status, reason) }
         let name = request.path.split(separator: "/").last.map(String.init) ?? ""
         switch (request.method, request.path) {
@@ -357,6 +364,11 @@ public final class StandIn: Sendable {
         behavior.refusesThumbnails = request.query["refuses-thumbnails"]
         if let lost = request.query["loses-playlists"] { behavior.lostPlaylists = Set(lost.split(separator: ",").map(String.init)) }
         behavior.refusesChanges = request.query["refuses-changes"]
+        if let tag = request.query["release"] {
+            let zip = request.query["zip"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
+            behavior.release = Release(tag: tag, notes: request.query["notes"] ?? "", zip: zip)
+        }
+        behavior.zipTakes = .seconds(request.query["zip-takes"].flatMap { Double($0) } ?? 0)
         if request.query["forgets-uploads"] != nil { forgetUploads() }
         if let video = request.query["deletes"] { delete(video) }
         if let parts = request.query["sets"]?.split(separator: ":", maxSplits: 2).map(String.init), parts.count == 3 {

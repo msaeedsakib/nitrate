@@ -16,6 +16,9 @@ struct NitrateApp: App {
     var body: some Scene {
         Settings { EmptyView() }
             .commands {
+                CommandGroup(after: .appInfo) {
+                    Button("Check for Updates…") { delegate.checkForUpdates() }
+                }
                 CommandGroup(replacing: .appSettings) {
                     Button("Settings…") { delegate.showSettings() }.keyboardShortcut(",")
                 }
@@ -56,6 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         name: "main", size: NSSize(width: 1160, height: 760), content: MainWindow(model: model))
     private lazy var settings = AppWindow(
         name: "settings", size: NSSize(width: 560, height: 560), content: SettingsWindow(model: model))
+    private lazy var update: AppWindow = AppWindow(
+        name: "update", size: NSSize(width: 480, height: 420),
+        content: UpdateWindow(updater: model.updater) { [weak self] in self?.update.performClose(nil) })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
@@ -83,13 +89,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender == update { return !model.updater.isInstalling }
         guard model.postedForm?.isChanged == true else { return true }
         Task { if await model.mayLeave() { sender.close() } }
         return false
     }
 
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow == update { model.stopUpdate() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard model.postedForm?.isChanged == true else { return .terminateNow }
+        guard model.postedForm?.isChanged == true, !model.updater.isInstalling else { return .terminateNow }
         Task { if await model.mayLeave() { sender.terminate(nil) } }
         return .terminateCancel
     }
@@ -125,6 +136,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     func showSettings() {
         settings.makeKeyAndOrderFront(nil)
         Task { await model.models.refresh() }
+    }
+
+    func checkForUpdates() {
+        update.delegate = self
+        update.makeKeyAndOrderFront(nil)
+        model.updater.check()
     }
 
     nonisolated func userNotificationCenter(

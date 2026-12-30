@@ -1,0 +1,52 @@
+#!/bin/zsh
+# Usage: scripts/release <version> <notes file> [--dry-run]
+# Builds and signs the app and puts it on GitHub as a release. A dry run does everything but the last step.
+set -eu
+zparseopts -D -E -- -dry-run=dry
+[[ $# == 2 && $1 == <->.<->.<-> && -s $2 ]] || {
+  echo "Usage: scripts/release <version> <notes file> [--dry-run], with a version such as 1.2.3 and notes that are not empty" >&2
+  exit 1
+}
+version=$1
+notes=${2:a}
+tag=v$version
+cd "${0:a:h}/.."
+
+# What only a real release stops for.
+wrong() {
+  [[ -n $dry ]] || { echo "$1" >&2; exit 1 }
+  echo "This would stop a real release: $1"
+}
+commit=$(git rev-parse HEAD)
+branch=$(git branch --show-current)
+[[ $branch == main ]] || wrong "The branch is ${branch:-none}, not main."
+[[ -z $(git status --porcelain) ]] || wrong "The working copy has changes."
+pushed=$(git ls-remote origin "refs/heads/$branch")
+[[ ${pushed%%$'\t'*} == $commit ]] || wrong "The branch on GitHub is not at this commit."
+
+taken=$(git ls-remote origin "refs/tags/$tag")
+[[ -z $taken && -z $(git tag --list $tag) ]] || { echo "The tag $tag is there already." >&2; exit 1 }
+
+# Apart from build/Nitrate.app, which may be running.
+folder=build/release
+rm -rf $folder
+scripts/build release $version $folder
+swift test
+
+zip=$folder/Nitrate-$version.zip
+ditto -ck --keepParent $folder/Nitrate.app $zip
+ditto -xk $zip $folder/unpacked
+app=$folder/unpacked/Nitrate.app
+codesign --verify --strict $app
+found=$(plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist)
+[[ $found == $version ]] || { echo "The app in the zip has the version $found." >&2; exit 1 }
+
+if [[ -n $dry ]]; then
+  echo "Nothing was published. A real release would be:"
+  echo "  tag    $tag at $commit"
+  echo "  file   $PWD/$zip"
+  echo "  notes"
+  sed 's/^/    /' $notes
+  exit
+fi
+gh release create $tag $zip --target $commit --title "Nitrate $version" --notes-file $notes --latest

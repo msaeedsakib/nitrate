@@ -31,6 +31,7 @@ final class AppModel {
     let online = Online()
     let followUps: FollowUps
     let postEditor: PostEditor
+    let updater: Updater
     /// Leaving a form with changes that were not sent to YouTube asks first.
     var page: Page {
         get { shownPage }
@@ -54,6 +55,8 @@ final class AppModel {
     /// Is told whether the user leaves changes behind that were not sent. While it is there the window asks.
     private var leaving: CheckedContinuation<Bool, Never>?
     var asksToLeave: Bool { leaving != nil }
+    /// Whether the window asks because the app is about to be updated.
+    private(set) var leavesToUpdate = false
     /// Whether the channel's page shows the fields of its identity. It starts with them when the channel has just been
     /// connected.
     var identityIsOpen = false
@@ -87,6 +90,13 @@ final class AppModel {
         agentServer = AgentServer(port: places.port)
         models = Models(places: places)
         media = MediaMaker(places: places, google: models.google, library: library)
+        updater = Updater(places: places)
+        updater.mayReplace = { [weak self] in
+            guard let self, await mayLeave(toUpdate: true) else { return false }
+            editor?.session?.endWords()
+            try editor?.session?.write()
+            return true
+        }
         library.gone.append { [weak self] id in
             if self?.postedForm?.video == id { self?.leave(true) }
             if [.video(id), .form(id), .again(id)].contains(self?.page) { self?.page = .allVideos }
@@ -133,9 +143,10 @@ final class AppModel {
 
     /// Whether the window may go away or show something else. While a form has changes that were not sent to YouTube it asks the
     /// user, and drops them on yes. A second question while the first one stands counts as no.
-    func mayLeave() async -> Bool {
+    func mayLeave(toUpdate: Bool = false) async -> Bool {
         guard postedForm?.isChanged == true else { return true }
         if asksToLeave { return false }
+        leavesToUpdate = toUpdate
         comeToFront()
         return await withCheckedContinuation { leaving = $0 }
     }
@@ -145,6 +156,12 @@ final class AppModel {
         if leaves { postedForm?.drop() }
         leaving?.resume(returning: leaves)
         leaving = nil
+    }
+
+    /// Gives up looking for an update or updating, and with it the question whether the app may leave.
+    func stopUpdate() {
+        updater.stop()
+        if asksToLeave, leavesToUpdate { leave(false) }
     }
 
     /// Has the user connect a channel, or sign in again to one that is there.

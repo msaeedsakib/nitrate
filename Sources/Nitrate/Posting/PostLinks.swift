@@ -49,7 +49,7 @@ struct MissingParts: View {
                     .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(undone.reason)
-                Button("Try again") { Task { await model.followUps.retry(undone.part, of: post.id) } }
+                Button("Try again") { Task { await model.followUps.retry(undone.part, of: post.id, in: video.id) } }
                     .controlSize(.small)
                     .padding(.top, 2)
                     .disabled(channel?.status != .connected)

@@ -74,7 +74,7 @@ final class PostedForm {
         (remote, notRead, isReading) = (nil, nil, true)
         defer { if !Task.isCancelled { isReading = false } }
         do {
-            show(try await editor.read(post), of: post)
+            show(try await editor.read(post, of: video), of: post)
             await loadPicture()
         } catch _ where Task.isCancelled {
         } catch YouTubeProblem.signInLost {
@@ -102,7 +102,7 @@ final class PostedForm {
             } catch _ where Task.isCancelled {
             } catch {
                 // What did get through is no longer a change then.
-                if let now = try? await editor.read(post) { show(now, of: post) }
+                if let now = try? await editor.read(post, of: video) { show(now, of: post) }
                 if Task.isCancelled { return }
                 if self.post?.deleted == true { return remote = nil }
                 if case YouTubeProblem.signInLost = error { return }

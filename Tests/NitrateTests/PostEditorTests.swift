@@ -49,20 +49,39 @@ final class PostEditorTests {
     private func now(_ video: UUID) throws -> Post { try #require(model.library.video(video)?.posts.first) }
 
     private func onYouTube(_ post: Post) async throws -> Remote {
-        try #require(try await model.postEditor.read(post))
+        let video = try #require(model.library.videos.first { $0.posts.contains { $0.id == post.id } })
+        return try #require(try await model.postEditor.read(post, of: video.id))
     }
 
     @Test func aVideoThatIsGoneFromYouTubeIsMarkedAndStaysPosted() async throws {
         let (video, post) = try await posted(FormValues(title: "Why kettles sing"))
         google.behavior.failure = (500, "Backend error")
-        await #expect(throws: YouTubeProblem.self) { _ = try await self.model.postEditor.read(post) }
+        await #expect(throws: YouTubeProblem.self) { _ = try await self.model.postEditor.read(post, of: video) }
         #expect(try !now(video).deleted)
 
         google.behavior.failure = nil
         google.delete(post.id)
-        #expect(try await model.postEditor.read(post) == nil)
+        #expect(try await model.postEditor.read(post, of: video) == nil)
         #expect(try now(video).deleted)
         #expect(model.library.video(video)?.status == .posted)
+    }
+
+    /// The copy of a folder made in Finder holds the same posts.
+    @Test func aPostIsChangedOnlyOnItsOwnVideo() async throws {
+        let (video, post) = try await posted(FormValues(title: "Why kettles sing"))
+        let copy = try model.library.create(
+            NewVideo(name: "Steam copy", owner: .channel(kettle), kind: .short, shape: .vertical)
+        ).id
+        try model.library.update(copy) { ($0.posts, $0.status) = ([post], .posted) }
+        #expect(model.library.videos.first?.id == copy)
+
+        _ = try await model.postEditor.send(Form(title: "Why lids rattle"), to: post, of: video)
+        #expect(try now(video).values.title == "Why lids rattle")
+        google.delete(post.id)
+        let form = PostedForm(video: video, editor: model.postEditor)
+        await form.read()
+        #expect(form.post?.deleted == true)
+        #expect(try now(copy) == post)
     }
 
     @Test func whatChangedOnYouTubeMeanwhileStays() async throws {

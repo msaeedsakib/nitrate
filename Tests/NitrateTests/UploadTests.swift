@@ -541,8 +541,8 @@ final class UploadTests {
         #expect(google.playlistEntries.map(\.playlist) == [playlists[0].id])
 
         google.behavior.lostPlaylists = []
-        await model.followUps.retry(missing, of: post)
-        await model.followUps.retry(missing, of: post)
+        await model.followUps.retry(missing, of: post, in: id)
+        await model.followUps.retry(missing, of: post, in: id)
         #expect(model.library.video(id)?.posts.map(\.undone) == [[]])
         #expect(google.playlistEntries.map(\.playlist) == playlists.map(\.id))
     }

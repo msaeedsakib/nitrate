@@ -39,19 +39,19 @@ struct PostEditor {
     let followUps: FollowUps
 
     /// Nothing when YouTube no longer has the video.
-    func read(_ post: Post) async throws -> Remote? {
+    func read(_ post: Post, of video: UUID) async throws -> Remote? {
         guard let parts = try await youtube.video(post.id, channel: post.channel) else {
-            change(post.id) { $0.deleted = true }
+            change(post, of: video) { $0.deleted = true }
             return nil
         }
         let playlists = try await channels.readPlaylists(of: post.channel)
         let entries = try await youtube.entries(of: post.id, in: playlists.map(\.id), channel: post.channel)
         let waiting = followUps.waiting(for: post.id)
-        var values = YouTubeVideo.values(in: parts, known: now(post).values)
+        var values = YouTubeVideo.values(in: parts, known: now(post, of: video).values)
         values.playlists = playlists.filter { playlist in
             entries[playlist.id] != nil || waiting.contains { $0.isSame(as: .playlist(playlist)) }
         }
-        change(post.id) {
+        change(post, of: video) {
             $0.deleted = false
             $0.take(values)
         }
@@ -62,8 +62,8 @@ struct PostEditor {
     /// not get through the others are sent all the same, and `NotSent` is thrown at the end.
     func send(_ changes: Form, to post: Post, of video: UUID) async throws -> Remote {
         if changes.tellSubscribers != nil { throw Problem.subscribersFixed }
-        guard var remote = try await read(post) else { throw YouTubeProblem.videoGone }
-        if changes.when?.date != nil, now(post).everPublic { throw Problem.dateFixed }
+        guard var remote = try await read(post, of: video) else { throw YouTubeProblem.videoGone }
+        if changes.when?.date != nil, now(post, of: video).everPublic { throw Problem.dateFixed }
         let problems = changes.problems(over: remote.values)
         guard problems.isEmpty else { throw NotPostable(problems: problems) }
         var wanted = changes.values(over: remote.values)
@@ -77,7 +77,7 @@ struct PostEditor {
             do {
                 try await step()
                 partly = true
-                change(post.id) {
+                change(post, of: video) {
                     $0.take(remote.values)
                     if let part { $0.undone.removeAll { $0.part.isSame(as: part) } }
                 }
@@ -144,7 +144,7 @@ struct PostEditor {
         do {
             try await youtube.setThumbnail(data, type: type, video: post.id, channel: post.channel)
         } catch {
-            if dropped, let old = now(post).values.thumbnail {
+            if dropped, let old = now(post, of: id).values.thumbnail {
                 let step = FollowUp.thumbnail(path: video.folder.appending(path: old).path)
                 followUps.add([step], for: post.id, of: id, channel: post.channel)
             }
@@ -152,15 +152,15 @@ struct PostEditor {
         }
     }
 
-    private func now(_ post: Post) -> Post {
-        library.videos.lazy.flatMap(\.posts).first { $0.id == post.id } ?? post
+    /// A video whose folder was copied in Finder has the same posts as its copy, so the ID of a post alone is not enough.
+    private func now(_ post: Post, of video: UUID) -> Post {
+        library.video(video)?.posts.first { $0.id == post.id } ?? post
     }
 
     /// When the disk is full YouTube has it all the same.
-    private func change(_ post: String, _ change: (inout Post) -> Void) {
-        guard let video = library.videos.first(where: { $0.posts.contains { $0.id == post } }) else { return }
-        try? library.update(video.id) { video in
-            video.posts.firstIndex { $0.id == post }.map { change(&video.posts[$0]) }
+    private func change(_ post: Post, of video: UUID, _ change: (inout Post) -> Void) {
+        try? library.update(video) { video in
+            video.posts.firstIndex { $0.id == post.id }.map { change(&video.posts[$0]) }
         }
     }
 }
