@@ -39,6 +39,13 @@ struct EditorPage: View {
         }
         .sheet(isPresented: $showsDetails) { VideoDetails(video: video) }
         .alert("Couldn’t go back to this version", because: $failure)
+        .alert(
+            (editor?.notAdded ?? []).map { "Couldn’t add “\($0.file)”" }.joined(separator: "\n"),
+            isPresented: Binding { editor?.notAdded.isEmpty == false } set: { if !$0 { editor?.notAdded = [] } }
+        ) {
+        } message: {
+            Text((editor?.notAdded ?? []).map(\.reason).joined(separator: "\n"))
+        }
         .task(id: model.library.currentFolder(video.id)) {
             guard let folder = model.library.currentFolder(video.id) else { return }
             if editor == nil {
@@ -138,8 +145,8 @@ private struct OpenVideo: View {
     }
 
     private func removeSelection() -> Bool {
-        guard case .scene(let id) = session.selection else { return false }
-        return (try? session.change { try $0.removeScene(id) }) != nil
+        guard let selection = session.selection else { return false }
+        return (try? session.change { try $0.remove(selection) }) != nil
     }
 
     private var picture: some View {

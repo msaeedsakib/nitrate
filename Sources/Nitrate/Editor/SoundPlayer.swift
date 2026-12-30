@@ -19,6 +19,13 @@ final class SoundPlayer: Sendable {
         queue.async { [player] in player.replaceCurrentItem(with: item) }
     }
 
+    /// Changes how loud the sounds of the present mix are. It plays on.
+    @MainActor func takeVolumes(of mix: SoundMix) {
+        nonisolated(unsafe) let volumes = mix.mix
+        // Swift lets only the main thread set it directly.
+        queue.async { [player] in player.currentItem?.setValue(volumes, forKey: "audioMix") }
+    }
+
     /// Goes to a moment, so that it can start there without delay.
     func prepare(at t: Double) async {
         while await isOpening(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }

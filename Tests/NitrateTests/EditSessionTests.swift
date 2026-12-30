@@ -54,6 +54,19 @@ final class EditSessionTests {
         #expect(session.contents == steps[2])
     }
 
+    @Test func aCaptionWithoutWordsIsRemovedAndComesBackWithThem() throws {
+        let (_, session) = try open()
+        session.add { $0.addCaption("You pick your chips.", at: 0) }
+        let caption = try #require(session.selection)
+        let before = session.contents
+        for words in ["You pick", "Y", ""] { session.type(words, into: caption) }
+        #expect(session.contents.captions.map(\.text) == [""])
+        session.endWords()
+        #expect(session.contents.captions.isEmpty)
+        session.undo()
+        #expect(session.contents == before)
+    }
+
     @Test func anEditIsOnDiskWithinTwoSecondsWhileOthersFollow() async throws {
         let (id, session) = try open()
         let limit = ContinuousClock.now + .seconds(2)

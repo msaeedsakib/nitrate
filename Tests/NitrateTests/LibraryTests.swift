@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import Testing
 
 @testable import Nitrate
@@ -98,6 +98,34 @@ final class LibraryTests {
         let copy = try #require(added.copies.first)
         #expect(copy.deletingLastPathComponent().path == video.folder.appending(path: "files").path)
         #expect(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func anAIFFFileIsAddedAsM4A() async throws {
+        let video = try create("Vending machine")
+        let original = home.appending(path: "Coin in.aiff")
+        let sound = try AVAudioFile(
+            forWriting: original,
+            settings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsBigEndianKey: true,
+            ])
+        let samples = try #require(AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: 66150))
+        samples.frameLength = 66150
+        try sound.write(from: samples)
+        sound.close()
+
+        let copy = try await library.addSound(original, to: video.id)
+        #expect(library.video(video.id)?.files == ["Coin in.m4a"])
+        #expect(try await AVURLAsset(url: copy).load(.tracks).first?.load(.formatDescriptions).first?.mediaSubType == .mpeg4AAC)
+        #expect(abs(try await OwnFile.length(copy) - 1.5) < 0.001)
+    }
+
+    @Test func aTextFileIsNoSound() async throws {
+        let video = try create("Vending machine")
+        let text = try file("Coin in.wav", holding: "not a sound")
+        await #expect(throws: (any Error).self) { try await library.addSound(text, to: video.id) }
+        #expect(library.video(video.id)?.files == [])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: video.folder.appending(path: "files").path) == [])
     }
 
     @Test func foldersThatComeAndGoAreFollowed() async throws {

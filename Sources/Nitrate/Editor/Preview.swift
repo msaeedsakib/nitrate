@@ -81,7 +81,7 @@ final class Preview {
 
     /// The time of the last frame.
     var end: Double {
-        Double(max(0, Frames.count(times.length, fps: contents.fps) - 1)) / Double(contents.fps)
+        Frames.last(times.length, fps: contents.fps)
     }
 
     func play() {
@@ -123,7 +123,16 @@ final class Preview {
         }
         // Not for every step of a drag.
         if new.heard != old.heard { openSounds(after: .milliseconds(200)) }
+        if new.volumes != old.volumes {
+            sound?.takeVolumes(of: new)
+            if let sound { player.takeVolumes(of: sound) }
+        }
         if time > end || times.length != Times(old).length { jump(to: min(time, end)) } else { update() }
+    }
+
+    /// Says how long a file is that comes with the next edit, so that it does not reach to the end at first.
+    func know(_ length: Double, of file: String) {
+        lengths?[file] = length
     }
 
     /// Waits until the present moment is drawn and `lengths` are known, but not for ever.
@@ -236,10 +245,14 @@ final class Preview {
         soundWork = Task { [contents] in
             do {
                 try await Task.sleep(for: pause)
-                let mix = try await SoundMix.make(contents, folder: folder)
+                var mix = try await SoundMix.make(contents, folder: folder)
                 try Task.checkCancellation()
+                // They can be others by now.
+                mix.takeVolumes(of: self.contents)
                 player.take(mix)
-                (sound, lengths, soundProblem) = (mix, mix.lengths, nil)
+                // Something that was removed can come back.
+                (sound, soundProblem) = (mix, nil)
+                lengths = (lengths ?? [:]).merging(mix.lengths) { $1 }
             } catch {
                 if Task.isCancelled { return }
                 player.take(nil)
@@ -378,13 +391,16 @@ final class PreviewView: NSView {
 }
 
 extension Contents {
-    /// Everything that has to do with what is heard.
+    /// Everything that has to do with what is heard, apart from how loud it is.
     fileprivate var heard: Contents {
         var heard = self
         (heard.controls, heard.captions, heard.captionsPage, heard.captionsValues) = ([], [], nil, [:])
         heard.top.removeAll { $0.type != .clip }
-        for index in heard.scenes.indices { heard.scenes[index].values = [:] }
-        for index in heard.top.indices { (heard.top[index].x, heard.top[index].y, heard.top[index].width) = (0, 0, nil) }
+        for index in heard.sounds.indices { heard.sounds[index].volume = 1 }
+        for index in heard.scenes.indices { (heard.scenes[index].values, heard.scenes[index].volume) = ([:], 1) }
+        for index in heard.top.indices {
+            (heard.top[index].x, heard.top[index].y, heard.top[index].width, heard.top[index].volume) = (0, 0, nil, 1)
+        }
         return heard
     }
 }

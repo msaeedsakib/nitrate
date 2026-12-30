@@ -4,11 +4,12 @@ import AVFoundation
 /// nothing plays.
 struct SoundMix {
     let composition = AVMutableComposition()
-    let mix = AVMutableAudioMix()
+    private(set) var mix = AVMutableAudioMix()
     /// How long the sounds and the sounds of the clips are, by the path in `file` or `clip`.
     let lengths: [String: Double]
     /// The composition cannot be read without the files it was made of.
     private let assets: [AVURLAsset]
+    private var parts: [(id: String, track: CMPersistentTrackID, fades: Bool)] = []
 
     struct Unreadable: LocalizedError {
         let errorDescription: String?
@@ -50,16 +51,35 @@ struct SoundMix {
         try fill(with: silence, until: CMTime(times.length))
         for placed in times.sounds {
             guard let sound = contents.sounds.first(where: { $0.id == placed.id }) else { continue }
-            try add(sources[sound.file], placed, volume: sound.volume, length: times.length)
+            try add(sources[sound.file], placed)
         }
         for placed in times.scenes {
             guard let scene = contents.scenes.first(where: { $0.id == placed.id }), let clip = scene.clip else { continue }
-            try add(sources[clip], placed, volume: scene.volume, length: times.length)
+            try add(sources[clip], placed)
         }
         for placed in times.top {
             guard let thing = contents.top.first(where: { $0.id == placed.id }), thing.type == .clip, let file = thing.file
             else { continue }
-            try add(sources[file], placed, volume: thing.volume, length: times.length)
+            try add(sources[file], placed)
+        }
+        takeVolumes(of: contents)
+    }
+
+    /// Changes how loud everything is and nothing else. The contents are those it was made of, with other volumes.
+    mutating func takeVolumes(of contents: Contents) {
+        let volumes = contents.volumes
+        let length = composition.duration
+        mix = AVMutableAudioMix()
+        mix.inputParameters = parts.map { part in
+            let volume = Float(volumes[part.id] ?? 1)
+            let parameters = AVMutableAudioMixInputParameters()
+            parameters.trackID = part.track
+            parameters.setVolume(volume, at: .zero)
+            if part.fades {
+                let fade = CMTimeRange(start: max(.zero, length - CMTime(0.5)), end: length)
+                parameters.setVolumeRamp(fromStartVolume: volume, toEndVolume: 0, timeRange: fade)
+            }
+            return parameters
         }
     }
 
@@ -73,21 +93,14 @@ struct SoundMix {
         }
     }
 
-    private func add(_ source: Source?, _ placed: Placed, volume: Double, length: Double) throws {
+    private mutating func add(_ source: Source?, _ placed: Placed) throws {
         let (start, skip) = (CMTime(placed.start), CMTime(placed.skip))
         for sound in source?.tracks ?? [] {
             let part = CMTimeRange(start: skip, duration: CMTime(placed.end) - start).intersection(sound.range)
             guard part.duration > .zero else { continue }
             let track = try newTrack()
             try track.insertTimeRange(part, of: sound.track, at: start + part.start - skip)
-
-            let volumes = AVMutableAudioMixInputParameters(track: track)
-            volumes.setVolume(Float(volume), at: .zero)
-            if placed.fades {
-                let fade = CMTimeRange(start: CMTime(max(0, length - 0.5)), end: CMTime(length))
-                volumes.setVolumeRamp(fromStartVolume: Float(volume), toEndVolume: 0, timeRange: fade)
-            }
-            mix.inputParameters.append(volumes)
+            parts.append((placed.id, track.trackID, placed.fades))
         }
     }
 
@@ -126,6 +139,14 @@ struct SoundMix {
         }
         let end = if let last = tracks.map(\.range.end).max() { last } else { try await asset.load(.duration) }
         return Source(tracks: tracks, length: end.seconds)
+    }
+}
+
+extension Contents {
+    /// How loud everything with a sound is, by its `id`.
+    var volumes: [String: Double] {
+        let all = sounds.map { ($0.id, $0.volume) } + scenes.map { ($0.id, $0.volume) } + top.map { ($0.id, $0.volume) }
+        return Dictionary(all) { $1 }
     }
 }
 

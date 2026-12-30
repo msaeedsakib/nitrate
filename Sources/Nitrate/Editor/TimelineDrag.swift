@@ -16,9 +16,15 @@ struct TimelineDrag {
     /// How far the mouse has gone, in seconds.
     var distance = 0.0
 
+    /// Only a scene can be dragged beyond the ends of the video, since its place depends on its middle.
     var start: Double {
-        part == .end ? thing.start : Frames.snap(thing.start + distance, fps: fps)
+        if part == .end { return thing.start }
+        let start = Frames.snap(thing.start + distance, fps: fps)
+        if case .scene = thing.selection { return start }
+        return min(max(0, start), Frames.last(length, fps: fps))
     }
+
+    var isMoved: Bool { start != Frames.snap(thing.start, fps: fps) }
 
     var end: Double {
         switch part {

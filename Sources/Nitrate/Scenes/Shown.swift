@@ -6,8 +6,9 @@ struct ShownCaption: Hashable, Sendable {
     var from: Double
     var to: Double
 
+    /// In the order in which they show, as a page expects them, also after the user has added and moved some.
     static func all(in contents: Contents, _ times: Times) -> [ShownCaption] {
-        times.captions.compactMap { placed in
+        times.captions.sorted { $0.start < $1.start }.compactMap { placed in
             contents.captions.first { $0.id == placed.id }.map {
                 ShownCaption(text: $0.text, from: placed.start, to: placed.end)
             }

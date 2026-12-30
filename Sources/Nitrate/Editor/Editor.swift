@@ -26,6 +26,8 @@ final class Editor {
     private(set) var zoom = 1.0
     /// The timeline sets it, since it depends on its width.
     var largestZoom = 1.0
+    /// The files that could not be added, with the reasons.
+    var notAdded: [(file: String, reason: String)] = []
 
     @ObservationIgnored private weak var model: AppModel?
 
@@ -99,8 +101,37 @@ final class Editor {
     func zoomIn() { zoom(to: zoom * 1.5) }
     func zoomOut() { zoom(to: zoom / 1.5) }
 
+    // MARK: Adding
+
+    /// Adds a caption at the present moment.
+    func addCaption() {
+        preview?.pause()
+        guard let session, let preview else { return }
+        session.add { $0.addCaption("Your caption", at: preview.time) }
+    }
+
+    /// Asks for sound files and adds each at the present moment.
+    func addSounds() async {
+        preview?.pause()
+        for file in await Outside.chooseFiles() {
+            do {
+                guard let copy = try await model?.library.addSound(file, to: video) else { return }
+                let length = try await OwnFile.length(copy)
+                guard let session, let preview else { return }
+                let path = "/files/\(copy.lastPathComponent)"
+                preview.know(length, of: path)
+                session.add {
+                    $0.addSound(path, name: file.deletingPathExtension().lastPathComponent, length: length, at: preview.time)
+                }
+            } catch {
+                notAdded.append((file.lastPathComponent, error.localizedDescription))
+            }
+        }
+    }
+
     /// Writes the last edits as well.
     func close() {
+        session?.endWords()
         session?.save()
         if session?.isEdited == true { model?.pictures.refresh(video) }
         closePreviews()

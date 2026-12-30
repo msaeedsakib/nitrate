@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Everything in a video by its time, in four rows. A click goes to its moment and selects what is there. A scene is dragged
-/// to another place, and pulled at its edges to cut it.
+/// Everything in a video by its time, in four rows. A click goes to its moment and selects what is there. What is dragged goes
+/// to another place, and what is pulled at its edges gets shorter or longer.
 struct TimelineView: View {
     private struct Axis {
         /// How many points a second takes.
@@ -12,7 +12,7 @@ struct TimelineView: View {
         func x(_ time: Double) -> Double { zero + time * scale }
     }
 
-    private static let titles = 84.0
+    private static let titles = 104.0
     private static let ruler = 22.0
     private static let gap = 6.0
     /// The free space before the start and after the end.
@@ -50,13 +50,24 @@ struct TimelineView: View {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: Self.gap) {
                     ForEach(rows) { row in
-                        Text(row.title).frame(height: row.lineHeight).frame(height: row.height, alignment: .top)
+                        HStack(spacing: 0) {
+                            Text(row.title)
+                            Spacer(minLength: 0)
+                            switch row.kind {
+                            case .captions: AddButton("Add caption") { editor.addCaption() }
+                            case .sounds: AddButton("Add sound…") { Task { await editor.addSounds() } }
+                            case .scenes, .top: EmptyView()
+                            }
+                        }
+                        .frame(height: row.lineHeight)
+                        .frame(height: row.height, alignment: .top)
                     }
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.top, Self.ruler)
                 .padding(.leading, 16)
+                .padding(.trailing, 2)
                 .frame(width: Self.titles, alignment: .leading)
                 ScrollView(.horizontal) {
                     lines(rows, axis(rows))
@@ -95,9 +106,9 @@ struct TimelineView: View {
         Self.ruler + rows.map { $0.height + Self.gap }.reduce(0, +) + 8
     }
 
-    /// While something is pulled at its start its end stays in place, so that the edge stays under the mouse.
+    /// While a scene is pulled at its start its end stays in place, so that the edge stays under the mouse.
     private func axis(_ rows: [TimelineRow]) -> Axis {
-        guard let drag, drag.part == .start,
+        guard let drag, drag.part == .start, case .scene = drag.thing.selection,
             let now = rows.flatMap(\.things).first(where: { $0.selection == drag.thing.selection })
         else { return Axis(scale: scale, zero: Self.edge) }
         return Axis(scale: scale, zero: Self.edge + (drag.thing.end - now.end) * scale)
@@ -222,7 +233,7 @@ struct TimelineView: View {
 
     /// The thing at a point that can be dragged, and which part of it is there.
     private func grip(at point: CGPoint, _ rows: [TimelineRow]) -> (thing: TimelineRow.Thing, part: TimelineDrag.Part)? {
-        guard let thing = hit(at: point, rows)?.thing, case .scene = thing.selection else { return nil }
+        guard let hit = hit(at: point, rows), let thing = hit.thing, hit.row.kind != .top else { return nil }
         let (start, end) = (Self.edge + thing.start * scale, Self.edge + thing.end * scale)
         let reach = min(8, (end - start) / 4)
         return (thing, point.x < start + reach ? .start : point.x > end - reach ? .end : .middle)
@@ -237,10 +248,17 @@ struct TimelineView: View {
             height: height(of: rows))
     }
 
-    /// An edge moves at once. A scene goes to its new place when it is let go.
+    /// An edge moves at once. What is moved goes to its new place when it is let go.
     private func pull(_ drag: TimelineDrag) {
-        guard drag.part != .middle, case .scene(let id) = drag.thing.selection else { return }
-        try? session.change(group: "drag") { try $0.cutScene(id, start: drag.cuts.start, end: drag.cuts.end) }
+        let lengths = preview.lengths ?? [:]
+        try? session.change(group: "drag") {
+            switch (drag.thing.selection, drag.part) {
+            case (_, .middle): break
+            case (.scene(let id), _): try $0.cutScene(id, start: drag.cuts.start, end: drag.cuts.end)
+            case (let part, .start): $0.pull(part, start: drag.start, lengths: lengths)
+            case (let part, .end): $0.pull(part, end: drag.end, lengths: lengths)
+            }
+        }
     }
 
     private func endDrag() {
@@ -248,8 +266,12 @@ struct TimelineView: View {
         // Zoomed in, everything stays where it is, although the video can have another length now.
         let isZoomed = editor.zoom > 1
         withAnimation(isZoomed ? nil : .snappy(duration: 0.25)) {
-            if drag.part == .middle, case .scene(let id) = drag.thing.selection, let place = newPlace(of: drag) {
-                try? session.change { try $0.moveScene(id, to: place.index) }
+            if drag.part == .middle {
+                if case .scene(let id) = drag.thing.selection {
+                    if let place = newPlace(of: drag) { try? session.change { try $0.moveScene(id, to: place.index) } }
+                } else if drag.isMoved {
+                    session.change { $0.place(drag.thing.selection, at: drag.start) }
+                }
             }
             if isZoomed {
                 editor.zoom(to: drag.scale / scale(1))
@@ -262,6 +284,7 @@ struct TimelineView: View {
 
     /// Where a scene goes when it is let go now, or nothing when it stays in its place.
     private func newPlace(of drag: TimelineDrag) -> (index: Int, time: Double)? {
+        guard case .scene = drag.thing.selection else { return nil }
         let scenes = preview.contents.scenes.map { Selection.scene($0.id) }
         let otherScenes = scenes.filter { $0 != drag.thing.selection }
         let others = rows[0].things.filter { $0.selection != drag.thing.selection }
@@ -314,6 +337,24 @@ struct TimelineView: View {
     }
 }
 
+/// A plus beside the title of a row.
+private struct AddButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        (self.title, self.action) = (title, action)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: "plus").labelStyle(.iconOnly).frame(width: 20, height: 18).contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .help(title)
+    }
+}
+
 /// A row with its things. Those that play at the same time stand in lines below each other.
 struct TimelineRow: Identifiable {
     struct Thing: Identifiable {
@@ -329,20 +370,26 @@ struct TimelineRow: Identifiable {
         var id: Selection { selection }
     }
 
+    enum Kind {
+        case scenes, top, captions, sounds
+    }
+
     static let gap = 2.0
 
+    let kind: Kind
     let title: String
     let color: Color
     let lineHeight: Double
     let things: [Thing]
     private let lines: Int
 
-    var id: String { title }
+    var id: Kind { kind }
     var height: Double { top(of: lines) - Self.gap }
 
     func top(of line: Int) -> Double { Double(line) * (lineHeight + Self.gap) }
 
-    private init(_ title: String, _ color: Color, lineHeight: Double, _ things: [Thing]) {
+    private init(_ kind: Kind, _ title: String, _ color: Color, lineHeight: Double, _ things: [Thing]) {
+        self.kind = kind
         self.title = title
         self.color = color
         self.lineHeight = lineHeight
@@ -372,14 +419,18 @@ struct TimelineRow: Identifiable {
         }
         return [
             TimelineRow(
-                "Scenes", .blue, lineHeight: 26,
+                .scenes, "Scenes", .blue, lineHeight: 26,
                 things(times.scenes, contents.scenes, Selection.scene, \.name, cuts: { ($0.cutStart, $0.cutEnd) })),
-            TimelineRow("On top", .purple, lineHeight: 18, things(times.top, contents.top, Selection.top, \.name)),
-            TimelineRow("Captions", .orange, lineHeight: 18, things(times.captions, contents.captions, Selection.caption, \.text)),
+            TimelineRow(.top, "On top", .purple, lineHeight: 18, things(times.top, contents.top, Selection.top, \.name)),
             TimelineRow(
-                "Sounds", .green, lineHeight: 18,
+                .captions, "Captions", .orange, lineHeight: 18,
+                things(times.captions, contents.captions, Selection.caption, \.text)),
+            TimelineRow(
+                .sounds, "Sounds", .green, lineHeight: 18,
                 // Where they end is not known before they were opened.
-                preview.lengths == nil ? [] : things(times.sounds, contents.sounds, Selection.sound, \.name)),
+                preview.lengths == nil
+                    ? []
+                    : things(times.sounds, contents.sounds, Selection.sound, \.name, cuts: { ($0.cutStart, $0.cutEnd) })),
         ]
     }
 }

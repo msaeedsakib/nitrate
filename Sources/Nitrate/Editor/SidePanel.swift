@@ -48,9 +48,16 @@ struct SidePanel: View {
                     }
                     SceneRemoval(session: session, scene: scene)
                 }
-            case .caption:
-                controls("Caption style")
-            case .sound, .top:
+            case .caption(let id):
+                if let caption = session.contents.captions.first(where: { $0.id == id }) {
+                    CaptionFields(session: session, caption: caption, preview: preview)
+                    controls("Caption style")
+                }
+            case .sound(let id):
+                if let sound = session.contents.sounds.first(where: { $0.id == id }) {
+                    SoundFields(session: session, sound: sound, preview: preview)
+                }
+            case .top:
                 EmptyView()
             }
         }
@@ -125,13 +132,151 @@ private struct SceneRemoval: View {
 
     var body: some View {
         Section {
-            Button(scene.clip == nil ? "Remove scene" : "Remove clip", role: .destructive) {
-                try? session.change { try $0.removeScene(scene.id) }
-            }
-            .disabled(isOnlyScene)
+            RemovalButton(scene.clip == nil ? "Remove scene" : "Remove clip", of: .scene(scene.id), in: session)
+                .disabled(isOnlyScene)
         } footer: {
             if isOnlyScene { Text("This is the only scene. A video needs at least one.") }
         }
+    }
+}
+
+private struct CaptionFields: View {
+    let session: EditSession
+    let caption: Caption
+    let preview: Preview
+
+    var body: some View {
+        let part = Selection.caption(caption.id)
+        let span = session.contents.span(of: part, preview.times)
+        Section {
+            WordsField(session: session, part: part)
+            SecondsField("From", span.start, in: session) { $0.pull(part, start: $1, lengths: [:]) }
+            SecondsField("To", span.end, in: session) { $0.pull(part, end: $1, lengths: [:]) }
+            BelongsPicker(session: session, part: part, scene: caption.scene)
+        } header: {
+            Text("Caption").font(.callout).foregroundStyle(.secondary)
+        }
+        Section { RemovalButton("Remove caption", of: part, in: session) }
+    }
+}
+
+private struct SoundFields: View {
+    let session: EditSession
+    let sound: Sound
+    let preview: Preview
+
+    var body: some View {
+        let part = Selection.sound(sound.id)
+        let lengths = preview.lengths ?? [:]
+        Section {
+            VolumeField(volume: sound.volume, session: session) { $0.setVolume($1, ofSound: sound.id) }
+            SecondsField("Start at", session.contents.span(of: part, preview.times).start, in: session) {
+                $0.place(part, at: $1)
+            }
+            SecondsField("Trim from start", sound.cutStart, in: session) {
+                $0.cutSound(sound.id, start: $1, lengths: lengths)
+            }
+            SecondsField("Trim from end", sound.cutEnd, in: session) { $0.cutSound(sound.id, end: $1, lengths: lengths) }
+            BelongsPicker(session: session, part: part, scene: sound.scene)
+        } header: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Sound").font(.callout).foregroundStyle(.secondary)
+                Text(sound.name).font(.headline).lineLimit(2).help(sound.name)
+            }
+        }
+        Section { RemovalButton("Remove sound", of: part, in: session) }
+    }
+}
+
+/// The words of a caption or of an own text. They have the focus when it was just added.
+struct WordsField: View {
+    @FocusState private var isTyping: Bool
+    let session: EditSession
+    let part: Selection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Text")
+            TextField(
+                "Text", text: Binding { session.contents.words(of: part) ?? "" } set: { session.type($0, into: part) },
+                axis: .vertical
+            )
+            .labelsHidden()
+            .textFieldStyle(.roundedBorder)
+            .lineLimit(1...5)
+            .focused($isTyping)
+            .onSubmit { session.endWords() }
+            .onChange(of: isTyping) { if !isTyping { session.endWords() } }
+        }
+        // The click that added it gives the keys to the editor first.
+        .onAppear { if session.isJustAdded { Task { isTyping = true } } }
+    }
+}
+
+/// Whether something belongs to the scene it starts in or to the whole video.
+struct BelongsPicker: View {
+    let session: EditSession
+    let part: Selection
+    let scene: String?
+
+    private var belongsToVideo: Binding<Bool> {
+        Binding { scene == nil } set: { new in
+            session.change { new ? $0.belongToVideo(part) : $0.belongToScene(part) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            Text("Belongs to").frame(maxWidth: .infinity, alignment: .leading)
+            Picker("Belongs to", selection: belongsToVideo) {
+                Text("Scene (moves with it)").tag(false)
+                Text("Video (stays at this time)").tag(true)
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+}
+
+/// From 0 to 200%.
+struct VolumeField: View {
+    let volume: Double
+    let session: EditSession
+    let edit: (inout Contents, Double) -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Text("Volume")
+                NumberField("Volume", volume * 100, format: .number.precision(.fractionLength(0)), in: session) {
+                    edit(&$0, $1 / 100)
+                }
+                Text("%").foregroundStyle(.secondary)
+            }
+            Slider(value: Binding { volume } set: { new in
+                session.change(group: "Volume") { edit(&$0, (new * 100).rounded() / 100) }
+            }, in: 0...2) {
+                Text("Volume")
+            } onEditingChanged: { isDragged in
+                if !isDragged { session.endGroup() }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+        }
+    }
+}
+
+private struct RemovalButton: View {
+    let title: String
+    let part: Selection
+    let session: EditSession
+
+    init(_ title: String, of part: Selection, in session: EditSession) {
+        (self.title, self.part, self.session) = (title, part, session)
+    }
+
+    var body: some View {
+        Button(title, role: .destructive) { try? session.change { try $0.remove(part) } }
     }
 }
 

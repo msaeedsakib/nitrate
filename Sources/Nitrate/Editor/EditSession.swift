@@ -9,10 +9,18 @@ final class EditSession {
         }
     }
     var selection: Selection? {
-        didSet { control = nil }
+        didSet {
+            control = nil
+            isJustAdded = false
+            if selection != oldValue { endWords() }
+        }
     }
     /// The name of the control that was clicked in the picture.
     var control: String?
+    /// Whether the user has just added what is selected, and types its words next.
+    private(set) var isJustAdded = false
+    /// What the user types the words of.
+    @ObservationIgnored private var typed: Selection?
 
     /// Called with what the preview has to show after an edit.
     @ObservationIgnored var changed: (Contents) -> Void = { _ in }
@@ -74,6 +82,30 @@ final class EditSession {
         }
         redoable = []
         show(new)
+    }
+
+    /// Makes an edit that adds something, and selects it.
+    func add(_ edit: (inout Contents) -> Selection) {
+        var added: Selection?
+        change { added = edit(&$0) }
+        selection = added
+        isJustAdded = true
+    }
+
+    /// Changes the words of a caption or an own text while the user types them, until `endWords`.
+    func type(_ words: String, into part: Selection) {
+        typed = part
+        change(group: "words") { $0.setWords(words, of: part) }
+    }
+
+    /// Has to be called when the user has typed the words. What has none any more is removed, in the same step to undo.
+    func endWords() {
+        guard let part = typed else { return }
+        typed = nil
+        if contents.words(of: part)?.contains(where: { !$0.isWhitespace }) == false {
+            try? change(group: group) { try $0.remove(part) }
+        }
+        endGroup()
     }
 
     /// Has to be called at the end of a drag, so that the next one is a step of its own.
