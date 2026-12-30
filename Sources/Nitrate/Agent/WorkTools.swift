@@ -74,7 +74,55 @@ extension AgentTools {
         }
     }
 
+    static func handOver(_ model: AppModel) -> AgentTool {
+        AgentTool(
+            name: "hand_over",
+            description: """
+                Checks a video's working folder and makes it the video's current version. Every scene and the captions page is \
+                drawn at several moments, forwards and backwards. When something is broken, the answer names everything that is, \
+                nothing changes for the user, and the folder stays open to be handed over again. Once it is taken in, the \
+                folder is closed, and the next change begins with start_change.
+                """,
+            input: input(
+                [
+                    "video": video,
+                    "folder": ["type": "string", "description": "The path of the video's working folder."],
+                ], required: ["video", "folder"])
+        ) { arguments, progress in
+            let path: String = try arguments.required("folder")
+            let folder = URL(filePath: path, directoryHint: .isDirectory)
+            let video = try open(arguments.required("video"), folder, model.library)
+            let checked = await HandOver.check(folder: folder, video: video, progress: progress)
+            try Task.checkCancellation()
+            guard let contents = checked.contents, checked.problems.isEmpty else {
+                let problems = checked.problems.map { "- \($0)" }.joined(separator: "\n")
+                throw ToolProblem(message: "Not taken in. The working folder is still open. This is broken:\n\(problems)")
+            }
+            guard try open(video.id, folder, model.library).shape == video.shape else {
+                throw ToolProblem(message: "Not taken in. The video got another shape while the working folder was checked.")
+            }
+            try model.library.takeIn(video.id, folder: folder, contents: contents)
+            model.pictures.refresh(video.id)
+            return .text("Taken in. The working folder is closed. \(nextChange)")
+        }
+    }
+
+    /// The video, when this working folder can be handed over for it. Asked again after the check, since the video can change
+    /// while it runs.
+    private static func open(_ id: UUID, _ folder: URL, _ library: Library) throws -> Video {
+        let video = try library.existing(id)
+        if try library.work(at: folder, of: id).closed {
+            throw ToolProblem(message: "This working folder was taken in and is closed. \(nextChange)")
+        }
+        guard video.current == nil else {
+            throw ToolProblem(message: "The video has a version already, and changes cannot be handed over yet.")
+        }
+        return video
+    }
+
     // MARK: What the agent is told about a working folder
+
+    private static let nextChange = "The next change begins with start_change."
 
     static let emptyFolder = """
         The working folder holds only the links `files` and `media` to the video's files and media. The video.json goes there.
@@ -97,7 +145,7 @@ extension AgentTools {
         if let scene { data = try only(scene, of: data) }
         let problems = Contents.problems(in: data, shape: shape)
         guard problems.isEmpty else {
-            throw ToolProblem(message: problems.map { "\($0.place): \($0.message)" }.joined(separator: "\n"))
+            throw ToolProblem(message: problems.map(\.words).joined(separator: "\n"))
         }
         return try JSONDecoder().decode(Contents.self, from: data)
     }

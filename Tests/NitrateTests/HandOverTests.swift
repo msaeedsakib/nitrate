@@ -1,0 +1,193 @@
+import Foundation
+import MCP
+import Testing
+
+@testable import Nitrate
+
+@MainActor @Suite(.serialized)
+struct HandOverCheckTests {
+    private let video: TestVideo
+
+    init() throws {
+        video = try TestVideo()
+    }
+
+    /// Writes a page, whose script is given, next to the test scenes.
+    private func write(_ page: String, _ script: String) throws {
+        let page = video.version.appending(path: page)
+        try Data("<!doctype html><meta charset=\"utf-8\"><body><script>\n\(script)\n</script>".utf8).write(to: page)
+    }
+
+    private func problems(
+        _ scenes: [SceneItem], sounds: [Sound] = [], captions: [Caption] = [], captionsPage: String? = nil,
+        openLimit: Duration = .seconds(15), drawLimit: Duration = .seconds(10)
+    ) async throws -> [String] {
+        try Contents(
+            width: 1080, height: 1920, fps: 30, scenes: scenes, sounds: sounds, captions: captions,
+            captionsPage: captionsPage
+        ).write(to: video.version)
+        return await HandOver.check(
+            folder: video.version,
+            video: Video(name: "Test", owner: .other, shape: .vertical, request: "", folder: video.folder),
+            progress: ToolProgress(), openLimit: openLimit, drawLimit: drawLimit
+        ).problems
+    }
+
+    private let works = SceneItem(name: "Works", page: "count.html", length: 2)
+
+    @Test func aPictureThatChangesByItselfIsReported() async throws {
+        try write(
+            "random.html",
+            "window.scene = { draw(t) { document.body.style.background = t < 1 ? '#000' : `rgb(${Math.random() * 255} 0 0)` } }")
+        let problems = try await problems([works, SceneItem(name: "Dice", page: "random.html", length: 2)])
+        #expect(
+            problems == [
+                "scene \"Dice\", at 1, 1.467, 1.967 s: It gives another picture when it is drawn again. The same `t` must "
+                    + "always give the same picture."
+            ])
+    }
+
+    @Test func aSceneThatIsNeverReadyIsReported() async throws {
+        try write("nothing.html", "const scene = {}")
+        let problems = try await problems(
+            [SceneItem(name: "Silent", page: "nothing.html", length: 2), works], openLimit: .seconds(2))
+        #expect(
+            problems == [
+                "scene \"Silent\": The page was not ready within 2 seconds. It has to set `window.scene` when everything has "
+                    + "loaded."
+            ])
+    }
+
+    @Test func aDrawThatNeverEndsIsReported() async throws {
+        try write("endless.html", "window.scene = { draw(t) { while (t >= 1) {} } }")
+        let problems = try await problems(
+            [SceneItem(name: "Loop", page: "endless.html", length: 2), works], drawLimit: .seconds(2))
+        #expect(problems == ["scene \"Loop\", at 1 s: `draw` did not end within 2 seconds."])
+    }
+
+    /// The caption shows at none of the five moments every page is drawn at.
+    @Test func aCaptionsPageThatBreaksOnlyWithACaptionIsReported() async throws {
+        try write(
+            "breaking.html",
+            """
+            let captions = []
+            window.scene = {
+              set(name, value) { if (name === 'captions') captions = value },
+              draw(t) { if (captions.some(({ from, to }) => from <= t && t < to)) throw new Error('No room.') }
+            }
+            """)
+        let problems = try await problems(
+            [works], captions: [Caption(text: "A caption", scene: "Works", from: 0.1, to: 0.3)], captionsPage: "breaking.html")
+        #expect(problems.count == 1)
+        #expect(problems.first?.hasPrefix("captions page, at 0.2 s: Error: No room.") == true)
+    }
+
+    @Test func aLibraryFromTheInternetIsReported() async throws {
+        try write(
+            "library.html",
+            """
+            const library = document.createElement('script')
+            library.src = 'https://nowhere.invalid/three.js'
+            document.body.append(library)
+            window.scene = {}
+            """)
+        let problems = try await problems([SceneItem(name: "3D", page: "library.html", length: 2)])
+        #expect(
+            problems == [
+                "scene \"3D\": It tried to load https://nowhere.invalid/three.js. Nothing is loaded from the internet."
+            ])
+    }
+
+    @Test func everythingBrokenIsInOneAnswer() async throws {
+        let problems = try await problems(
+            [works, SceneItem(name: "Breaks", page: "count.html", length: 2, values: ["breaks": .number(1.5)])],
+            sounds: [Sound(name: "Coin", file: "sounds/coin.wav", at: 0)])
+        #expect(problems.count == 2)
+        #expect(problems.first == "sound \"Coin\": sounds/coin.wav does not exist.")
+        #expect(problems.last?.hasPrefix("scene \"Breaks\", at 1.967 s: Error: It broke.") == true)
+    }
+}
+
+@MainActor @Suite(.serialized)
+final class HandOverTests {
+    private let home = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    private lazy var places = Places(home: home)
+    private lazy var model = AppModel(places: places)
+
+    deinit {
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    /// A new video whose working folder has two scenes, a sound and a caption.
+    private func makeWork(breaks: Double? = nil) throws -> (id: UUID, folder: URL) {
+        let id = try model.library.create(NewVideo(name: "Vending machine", owner: .other, shape: .vertical)).id
+        let folder = try model.library.startWork(id)
+        let scenes = try TestVideo()
+        try scenes.makeSound("coin", [Float](repeating: 0.1, count: 48000))
+        for name in ["count.html", "blocks.css", "blocks.js", "files/coin.wav"] {
+            let file = folder.appending(path: URL(filePath: name).lastPathComponent)
+            try FileManager.default.copyItem(at: scenes.version.appending(path: name), to: file)
+        }
+        try Contents(
+            width: 1080, height: 1920, fps: 30,
+            scenes: [
+                SceneItem(name: "Press", page: "count.html", length: 1),
+                SceneItem(name: "Net", page: "count.html", length: 1, values: breaks.map { ["breaks": .number($0)] } ?? [:]),
+            ],
+            sounds: [Sound(name: "Coin", file: "coin.wav", scene: "Press", at: 0)],
+            captions: [Caption(text: "You press B4.", scene: "Press", from: 0, to: 1)]
+        ).write(to: folder)
+        return (id, folder)
+    }
+
+    private func handOver(_ id: UUID, _ folder: URL) async throws {
+        let tool = try #require(AgentTools.all(model).first { $0.name == "hand_over" })
+        _ = try await tool.run(
+            Arguments(values: ["video": .string(id.uuidString), "folder": .string(folder.path)]), ToolProgress())
+    }
+
+    @Test func aGoodHandOverMakesTheFirstVersion() async throws {
+        let (id, folder) = try makeWork()
+        let handedOver = try Contents.read(folder)
+        try await handOver(id, folder)
+
+        let video = try #require(Library(places: places).video(id))
+        #expect(video.status == .ready)
+        #expect(video.current == 1)
+        #expect(video.versions == [VersionInfo(number: 1)])
+
+        let version = video.folder.appending(path: "versions/1")
+        var contents = try Contents.read(version)
+        let ids = contents.scenes.map(\.id) + contents.sounds.map(\.id) + contents.captions.map(\.id)
+        #expect(Set(ids).count == 4)
+        #expect(!ids.contains(""))
+        for index in contents.scenes.indices { contents.scenes[index].id = "" }
+        contents.sounds[0].id = ""
+        contents.captions[0].id = ""
+        #expect(contents == handedOver)
+        #expect(FileManager.default.contentsEqual(
+            atPath: version.appending(path: "count.html").path, andPath: folder.appending(path: "count.html").path))
+    }
+
+    @Test func aBrokenHandOverChangesNothing() async throws {
+        let (id, folder) = try makeWork(breaks: 0.5)
+        let before = model.library.video(id)
+        let problem = await #expect(throws: ToolProblem.self) { try await self.handOver(id, folder) }
+        #expect(problem?.message.contains("scene \"Net\", at 0.5, 0.733, 0.967 s: Error: It broke.") == true)
+        #expect(before?.status == .notMade)
+        #expect(Library(places: places).video(id) == before)
+        let versions = try #require(before).folder.appending(path: "versions")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: versions.path) == [])
+    }
+
+    @Test func aClosedFolderIsRefused() async throws {
+        let (id, folder) = try makeWork()
+        try await handOver(id, folder)
+        let after = model.library.video(id)
+        let problem = await #expect(throws: ToolProblem.self) { try await self.handOver(id, folder) }
+        #expect(
+            problem?.message
+                == "This working folder was taken in and is closed. The next change begins with start_change.")
+        #expect(model.library.video(id) == after)
+    }
+}

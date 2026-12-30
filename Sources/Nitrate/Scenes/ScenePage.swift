@@ -39,6 +39,9 @@ final class ScenePage: NSObject {
     /// Why the page cannot be opened.
     private var broken: SceneProblem?
     private var crashed = false
+    private var isLate = false
+    /// After a crash or a time limit nothing more can be asked of the page.
+    var isOver: Bool { crashed || isLate }
 
     init(page: String, folder: URL, width: Int, height: Int) {
         self.page = page.hasPrefix("/") ? page : "/\(page)"
@@ -171,6 +174,7 @@ final class ScenePage: NSObject {
         }
         let clock = Task {
             try await Task.sleep(for: limit)
+            isLate = true
             answer.finish(throwing: SceneProblem(late))
         }
         defer {
@@ -193,7 +197,7 @@ final class ScenePage: NSObject {
         guard let list = try await call("controls") as? String else { return }
         let read = Control.read(Data(list.utf8))
         controls = read.controls
-        for problem in read.problems { note("\(problem.place): \(problem.message)") }
+        for problem in read.problems { note(problem.words) }
     }
 
     private func note(_ error: String) {

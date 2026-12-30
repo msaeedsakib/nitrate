@@ -154,7 +154,8 @@ extension ToolProblem {
 }
 
 extension Double {
-    fileprivate var seconds: String {
+    /// A time in words for the agent.
+    var seconds: String {
         formatted(.number.precision(.fractionLength(0...3)).grouping(.never).locale(Locale(identifier: "en_US_POSIX")))
     }
 }

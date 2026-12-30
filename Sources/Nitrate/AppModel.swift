@@ -19,7 +19,7 @@ final class AppModel {
     let places: Places
     let library: Library
     let styles: Styles
-    let pictures = Pictures()
+    let pictures: Pictures
     let agentServer: AgentServer
     var page = Page.allVideos
     /// The user's files that could not be copied into a video, until its page is left.
@@ -29,6 +29,7 @@ final class AppModel {
         self.places = places
         library = Library(places: places)
         styles = Styles(places: places, library: library)
+        pictures = Pictures(places: places, library: library)
         agentServer = AgentServer(port: places.port)
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }

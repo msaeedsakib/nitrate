@@ -1,9 +1,96 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
-/// What the list shows of a video that is made: a picture from it and its length in seconds.
+/// What the list shows of a video that is made: a picture from its middle and its length in seconds. The pictures are kept
+/// as small files, and one that is missing is drawn when it is asked for.
 @MainActor @Observable
 final class Pictures {
-    func picture(of video: Video) -> NSImage? { nil }
+    private struct Shown {
+        let length: Double
+        var picture: NSImage?
+    }
 
-    func length(of video: Video) -> Double? { nil }
+    /// Views follow it. What is only looked up on the way goes to `_shown`, since a view may not change what it follows.
+    private var shown: [UUID: Shown] = [:]
+    /// The videos whose picture has to be drawn. One is drawn after the other.
+    @ObservationIgnored private var waiting: [UUID] = []
+    @ObservationIgnored private var isDrawing = false
+    @ObservationIgnored private let library: Library
+    @ObservationIgnored private let folder: URL
+
+    init(places: Places, library: Library) {
+        self.library = library
+        folder = places.caches.appending(path: "Pictures", directoryHint: .isDirectory)
+        library.gone.append { [weak self] id in
+            guard let self else { return }
+            shown[id] = nil
+            try? FileManager.default.removeItem(at: file(of: id))
+        }
+    }
+
+    func picture(of video: Video) -> NSImage? { look(at: video)?.picture }
+
+    func length(of video: Video) -> Double? { look(at: video)?.length }
+
+    /// Has to be called when the current version is another one or has changed. The old picture shows until the new one is
+    /// drawn, but its file goes at once, so that it does not come back when the app quits before that.
+    func refresh(_ id: UUID) {
+        try? FileManager.default.removeItem(at: file(of: id))
+        guard let length = length(of: id) else { return shown[id] = nil }
+        shown[id] = Shown(length: length, picture: shown[id]?.picture)
+        draw(id)
+    }
+
+    private func look(at video: Video) -> Shown? {
+        guard video.current != nil else { return nil }
+        if let known = shown[video.id] { return known }
+        guard let length = length(of: video.id) else { return nil }
+        let new = Shown(length: length, picture: NSImage(contentsOf: file(of: video.id)))
+        _shown[video.id] = new
+        if new.picture == nil { draw(video.id) }
+        return new
+    }
+
+    /// To the millisecond, without the hair that adding up leaves.
+    private func length(of id: UUID) -> Double? {
+        library.currentFolder(id).flatMap { try? Contents.read($0) }.map { (Times($0).length * 1000).rounded() / 1000 }
+    }
+
+    private func file(of id: UUID) -> URL {
+        folder.appending(path: "\(id.uuidString).png")
+    }
+
+    private func draw(_ id: UUID) {
+        if !waiting.contains(id) { waiting.append(id) }
+        if isDrawing { return }
+        isDrawing = true
+        Task {
+            while !waiting.isEmpty { await drawNext() }
+            isDrawing = false
+        }
+    }
+
+    /// A video whose middle cannot be drawn keeps the picture it had.
+    private func drawNext() async {
+        let id = waiting.removeFirst()
+        guard let version = library.currentFolder(id), let contents = try? Contents.read(version) else { return }
+        let stage = Stage(contents: contents, folder: version)
+        defer { stage.close() }
+        let middle = Frames.count(Times(contents).length, fps: contents.fps) / 2
+        guard let picture = try? await stage.picture(at: Double(middle) / Double(contents.fps)),
+            let small = Self.small(picture), shown[id] != nil, !waiting.contains(id)
+        else { return }
+        shown[id]?.picture = NSImage(data: small)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? small.write(to: file(of: id), options: .atomic)
+    }
+
+    /// As large as a row of the list needs it.
+    private static func small(_ picture: CGImage) -> Data? {
+        let png = NSMutableData()
+        guard let file = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(file, picture, [kCGImageDestinationImageMaxPixelSize: 160] as CFDictionary)
+        return CGImageDestinationFinalize(file) ? png as Data : nil
+    }
 }

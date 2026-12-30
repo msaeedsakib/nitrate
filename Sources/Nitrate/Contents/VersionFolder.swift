@@ -2,14 +2,16 @@ import Foundation
 
 /// The folder of a version or an agent's working folder, `versions/<number>/` or `work/<number>/` in a video's folder.
 enum VersionFolder {
-    /// Makes the folder with its links to the video's `files` and `media`. They are relative, so that they still work after
-    /// the video's folder was renamed or moved.
+    /// The links to the video's `files` and `media`. They are relative, so that they still work after the video's folder was
+    /// renamed or moved.
+    static let links = ["files", "media"].map { (name: $0, place: "../../\($0)") }
+
+    /// Makes the folder with its links.
     static func make(_ folder: URL) throws {
         let disk = FileManager.default
         try disk.createDirectory(at: folder, withIntermediateDirectories: false)
-        for name in ["files", "media"] {
-            try disk.createSymbolicLink(
-                atPath: folder.appending(path: name).path, withDestinationPath: "../../\(name)")
+        for (name, place) in links {
+            try disk.createSymbolicLink(atPath: folder.appending(path: name).path, withDestinationPath: place)
         }
     }
 

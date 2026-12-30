@@ -36,7 +36,7 @@ final class Library {
     /// The folder of the current version.
     func currentFolder(_ id: UUID) -> URL? {
         guard let video = video(id), let current = video.current else { return nil }
-        return video.folder.appending(path: "versions/\(current)", directoryHint: .isDirectory)
+        return video.versionFolder(current)
     }
 
     func create(_ new: NewVideo) throws -> Video {
