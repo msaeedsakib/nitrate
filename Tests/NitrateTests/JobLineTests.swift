@@ -1,4 +1,5 @@
 import AVFoundation
+import MCP
 import Testing
 
 @testable import Nitrate
@@ -157,5 +158,76 @@ final class JobLineTests {
         try await wait { line.jobs.isEmpty }
         #expect(try files == ["2.mp4"])
         #expect(try await length(of: "2.mp4") == 0.2)
+    }
+
+    @Test(arguments: [(Owner.other, Status.ready, Status.saved), (.channel("UC1"), .posted, .posted)])
+    func onlyAVideoForOtherBecomesSaved(owner: Owner, before: Status, after: Status) async throws {
+        let id = try makeVideo(strip(0.1))
+        try library.update(id) { ($0.owner, $0.status) = (owner, before) }
+        let line = JobLine(places: places, library: library)
+        try line.save(id, to: place("1.mp4"))
+        try await wait { line.jobs.isEmpty }
+        let video = try #require(Library(places: places).video(id))
+        #expect(video.status == after)
+        #expect(video.saved.map(\.place) == [place("1.mp4")])
+    }
+
+    @Test func aSaveIntoAFolderThatIsGoneFails() async throws {
+        let video = try makeVideo(strip(0.1))
+        let line = JobLine(places: places, library: library)
+        let job = try line.save(video, to: place("Gone/1.mp4"))
+        #expect(await line.outcome(of: job.id) == .failed("The folder “Gone” doesn’t exist."))
+        #expect(line.failed(.save, for: video)?.id == job.id)
+        #expect(library.video(video)?.status == .ready)
+        #expect(library.video(video)?.saved == [])
+    }
+
+    @Test func deletingAVideoEndsItsSaves() async throws {
+        let model = AppModel(places: places)
+        library = model.library
+        let deleted = try makeVideo(long)
+        let other = try makeVideo(strip(0.1))
+        let first = try model.line.save(deleted, to: place("1.mp4"))
+        try model.line.save(deleted, to: place("2.mp4"))
+        try model.line.save(other, to: place("3.mp4"))
+        try await wait { model.line.jobs[0].progress > 0 }
+        async let outcome = model.line.outcome(of: first.id)
+        try await model.library.delete(deleted)
+        #expect(await outcome == .cancelled)
+        #expect(model.line.jobs.map(\.video) == [other])
+        try await wait { model.line.jobs.isEmpty }
+        #expect(try files == ["3.mp4"])
+    }
+
+    // MARK: Saving by the agent
+
+    private func saveByAgent(_ video: UUID, _ path: String, _ model: AppModel) async throws -> String {
+        let tool = AgentTools.saveVideo(model)
+        let arguments = Arguments(values: ["video": .string(video.uuidString), "path": .string(path)])
+        guard case .json(let answer) = try await tool.run(arguments, ToolProgress()) else { return "" }
+        let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(answer)) as? [String: String]
+        return fields?["path"] ?? ""
+    }
+
+    @Test func theAgentsSecondFileGetsANumber() async throws {
+        let model = AppModel(places: places)
+        library = model.library
+        let video = try makeVideo(strip(0.1))
+        let first = try await saveByAgent(video, folder.path, model)
+        #expect(first == place("Vending machine.mp4").path)
+        #expect(try await saveByAgent(video, first, model) == place("Vending machine 2.mp4").path)
+        #expect(try files == ["Vending machine 2.mp4", "Vending machine.mp4"])
+    }
+
+    @Test(arguments: ["Gone", "Gone/1.mp4"])
+    func theAgentCannotSaveIntoAFolderThatDoesNotExist(path: String) async throws {
+        let model = AppModel(places: places)
+        library = model.library
+        let video = try makeVideo(strip(0.1))
+        let problem = await #expect(throws: ToolProblem.self) {
+            try await self.saveByAgent(video, self.place(path).path, model)
+        }
+        #expect(problem?.message == "The folder \(place("Gone").path) does not exist. Nothing was saved.")
+        #expect(model.line.jobs.isEmpty)
     }
 }

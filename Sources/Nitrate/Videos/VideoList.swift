@@ -81,6 +81,12 @@ private struct VideoRow: View {
                 Text(owner).foregroundStyle(.secondary)
             }
             Spacer()
+            if model.line.failed(.save, for: video.id) != nil {
+                Label("Save failed", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fixedSize()
+                    .padding(.trailing, 8)
+            }
             Group {
                 Text(video.status.title).frame(width: 100, alignment: .leading)
                 Text(model.pictures.length(of: video).map { Duration.seconds($0).formatted(.time(pattern: .minuteSecond)) } ?? "")

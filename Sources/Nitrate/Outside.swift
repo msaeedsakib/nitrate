@@ -73,7 +73,15 @@ enum Outside {
         return place
     }
 
-    /// Shows a notification. A click on it opens the page.
+    /// Has macOS ask the user whether the app may show notifications. It does that only once.
+    static func askToNotify() {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.say("outside askToNotify") }
+        #endif
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// Shows a notification, when the user allows them. A click on it opens the page.
     static func notify(title: String, text: String, opens page: Page) {
         #if DEBUG
         if Hidden.isOn { return Hidden.say("outside notify \(title) | \(text) | \(page)") }
@@ -84,11 +92,7 @@ enum Outside {
         content.sound = .default
         content.userInfo = ["page": (try? JSONEncoder().encode(page)) ?? Data()]
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
-            try? await center.add(request)
-        }
+        Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
     nonisolated static func page(of content: UNNotificationContent) -> Page? {

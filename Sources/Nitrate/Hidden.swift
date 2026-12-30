@@ -13,6 +13,8 @@ enum Hidden {
     private static var chosen: [[URL]] = []
     private static weak var broughtToFront: NSWindow?
     private static var openMenu: NSMenu?
+    /// Whether the app counts as the one the user works in. "behind" and "infront" change it.
+    fileprivate static var isInFront = true
 
     static func begin() {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -164,6 +166,10 @@ enum Hidden {
             guard NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible else { return "error: no colour window" }
             NSColorPanel.shared.color = NSColor(
                 srgbRed: numbers[0] / 255, green: numbers[1] / 255, blue: numbers[2] / 255, alpha: 1)
+        case "behind": isInFront = false
+        case "infront":
+            isInFront = true
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         case "reopen":
             _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
         case "quit":
@@ -471,7 +477,7 @@ extension NSApplication {
 
     @objc fileprivate func hidden_activateNow() {}
 
-    @objc fileprivate func hidden_isActive() -> Bool { true }
+    @objc fileprivate func hidden_isActive() -> Bool { Hidden.isInFront }
 
     @objc fileprivate func hidden_keyWindow() -> NSWindow? { Hidden.front }
 

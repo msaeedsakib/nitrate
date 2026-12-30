@@ -72,8 +72,7 @@ struct EditorPage: View {
     }
 
     private func save() async {
-        let name = video.name.asFileName + ".mp4"
-        guard let place = await Outside.choosePlace(name: name, folder: model.line.lastFolder) else { return }
+        guard let place = await Outside.choosePlace(name: video.savedName, folder: model.line.lastFolder) else { return }
         do { try model.line.save(video.id, to: place) } catch { notStarted = error.localizedDescription }
     }
 }
@@ -128,7 +127,7 @@ private struct OpenVideo: View {
                     Divider()
                     VStack(spacing: 0) {
                         SidePanel(session: session, preview: preview).frame(maxHeight: .infinity)
-                        RunningSaves(video: editor.video)
+                        Saves(video: editor.video, tallest: place.size.height * 0.28)
                     }
                     .frame(width: 260)
                     .contentShape(.rect)

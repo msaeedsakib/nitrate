@@ -30,6 +30,14 @@ struct Job: Hashable, Codable, Identifiable, Sendable {
     var isUnfinished: Bool { state != .failed && state != .done }
 }
 
+enum JobOutcome: Equatable, Sendable {
+    /// The job as it was at its end.
+    case done(Job)
+    /// Why it failed.
+    case failed(String)
+    case cancelled
+}
+
 /// What a type of job does when its turn comes. An error it throws makes the job fail.
 @MainActor
 protocol JobStep {
@@ -43,5 +51,11 @@ struct SaveStep: JobStep {
             folder: line.version(of: job), to: place, id: job.id, keepsExisting: job.keepsExisting
         ) { line.show($0, of: job.id) }
         line.change(job.id) { $0.place = made }
+        // The file is there, whatever happens to the video's folder.
+        try? line.library.update(job.video) {
+            $0.saved.removeAll { $0.place == made }
+            $0.saved.append(SavedFile(place: made))
+            if $0.owner == .other { $0.status = .saved }
+        }
     }
 }

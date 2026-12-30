@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 
 /// The jobs in the order they are done, one at a time. They are in `jobs.json` in the app's data, and each has a clone of its
 /// video in `jobs/<job>/` next to it.
@@ -10,12 +10,16 @@ final class JobLine {
 
     /// Called before a video is cloned, so that an open editor writes its last edits.
     @ObservationIgnored var beforeCloning: (UUID) throws -> Void = { _ in }
+    @ObservationIgnored var added: () -> Void = {}
+    /// Called when a job is done, has failed or is taken off.
+    @ObservationIgnored var ended: (Job, JobOutcome) -> Void = { _, _ in }
 
+    @ObservationIgnored private var waiting: [UUID: [CheckedContinuation<JobOutcome, Never>]] = [:]
     @ObservationIgnored private var current: (id: UUID, task: Task<Void, Never>)?
     /// Keeps the Mac from going to sleep by itself.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private let places: Places
-    @ObservationIgnored private let library: Library
+    @ObservationIgnored let library: Library
     @ObservationIgnored private let steps: [JobType: any JobStep]
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let clones: URL
@@ -54,6 +58,13 @@ final class JobLine {
         folder(of: job).appending(path: "versions/\(job.version)", directoryHint: .isDirectory)
     }
 
+    /// Waits for the end of a job. One that is no longer in the line counts as cancelled.
+    func outcome(of id: UUID) async -> JobOutcome {
+        guard let job = jobs.first(where: { $0.id == id }) else { return .cancelled }
+        if job.state == .failed { return .failed(job.reason ?? "") }
+        return await withCheckedContinuation { waiting[id, default: []].append($0) }
+    }
+
     /// The folder a file was last saved to.
     var lastFolder: URL {
         places.preferences.string(forKey: Self.folderKey).map { URL(filePath: $0, directoryHint: .isDirectory) }
@@ -82,17 +93,24 @@ final class JobLine {
 
     /// Takes a job off, a failed one too. One that runs is stopped first, which this waits for.
     func cancel(_ id: UUID) async {
-        guard let current, current.id == id else { return remove(id) }
+        guard let current, current.id == id else { return end(id, .cancelled) }
         current.task.cancel()
         await current.task.value
     }
 
-    /// Goes on with the jobs that were not finished when the app ended. One that was being made starts anew.
+    /// Takes off all jobs of a video, the last one first, so that none of them starts when the one before it is stopped.
+    func cancelAll(of video: UUID) async {
+        for job in jobs.reversed() where job.video == video { await cancel(job.id) }
+    }
+
+    /// Goes on with the jobs that were not finished when the app ended. One that was being made starts anew. Those of a video
+    /// that went away meanwhile are taken off.
     func resume() {
         for job in jobs where job.state == .making && job.id != current?.id {
             if let place = job.place { VideoFile.removeTemporary(job.id, beside: place) }
             change(job.id) { ($0.state, $0.progress) = (.waiting, 0) }
         }
+        for job in jobs where job.id != current?.id && library.video(job.video) == nil { end(job.id, .cancelled) }
         runNext()
     }
 
@@ -130,6 +148,7 @@ final class JobLine {
             throw error
         }
         for old in old where old.id != job.id { removeFolder(of: old) }
+        added()
         runNext()
         return job
     }
@@ -145,11 +164,18 @@ final class JobLine {
         }
     }
 
-    private func remove(_ id: UUID) {
+    /// A job that failed stays in the line with its reason, any other is taken off.
+    private func end(_ id: UUID, _ outcome: JobOutcome) {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
-        jobs.removeAll { $0.id == id }
-        try? write()
-        removeFolder(of: job)
+        if case .failed(let reason) = outcome {
+            change(id) { ($0.state, $0.reason) = (.failed, reason) }
+        } else {
+            jobs.removeAll { $0.id == id }
+            try? write()
+            removeFolder(of: job)
+        }
+        waiting.removeValue(forKey: id)?.forEach { $0.resume(returning: outcome) }
+        ended(job, outcome)
     }
 
     private func removeFolder(of job: Job) {
@@ -176,13 +202,9 @@ final class JobLine {
         current = (job.id, Task {
             do {
                 try await step.run(job, line: self)
-                remove(job.id)
+                end(job.id, .done(jobs.first { $0.id == job.id } ?? job))
             } catch {
-                if Task.isCancelled {
-                    remove(job.id)
-                } else {
-                    change(job.id) { ($0.state, $0.reason) = (.failed, Self.reason(error)) }
-                }
+                end(job.id, Task.isCancelled ? .cancelled : .failed(Self.reason(error)))
             }
             current = nil
             runNext()
@@ -190,6 +212,10 @@ final class JobLine {
     }
 
     private static func reason(_ error: any Error) -> String {
+        // What went wrong is only in the second part, such as "Disk Full" and "There is not enough available space …".
+        if let error = error as? AVError, let more = (error as NSError).localizedFailureReason {
+            return "\(error.localizedDescription). \(more)"
+        }
         guard let failure = error as? SceneFailure else { return error.localizedDescription }
         return switch failure.scene {
         case Stage.captionsPage: "Couldn’t show the captions. \(failure.message)"

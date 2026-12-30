@@ -57,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
         window.edits = { [model] in model.editor?.session }
         window.makeKeyAndOrderFront(nil)
+        model.line.added = Outside.askToNotify
+        model.line.ended = { [model] job, outcome in Notices.post(job, outcome: outcome, model: model) }
         model.line.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
     }
@@ -77,7 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     ) async {
         guard let page = Outside.page(of: response.notification.request.content) else { return }
         await MainActor.run {
-            show(page)
+            // The video can have been deleted since.
+            if case .video(let id) = page, model.library.video(id) == nil { show(.allVideos) } else { show(page) }
             NSApp.activate()
         }
     }

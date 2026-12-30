@@ -55,6 +55,12 @@ struct WorkInfo: Hashable, Codable, Sendable {
     var closed = false
 }
 
+/// A file that the video was saved as.
+struct SavedFile: Hashable, Codable, Sendable {
+    var place: URL
+    var date = Date.now
+}
+
 /// A video as it stands in the `nitrate.json` of its folder.
 struct Video: Hashable, Identifiable, Sendable {
     var id = UUID()
@@ -73,14 +79,19 @@ struct Video: Hashable, Identifiable, Sendable {
     var versions: [VersionInfo] = []
     /// The working folders, closed ones too.
     var work: [WorkInfo] = []
+    /// The last one saved is the last one here.
+    var saved: [SavedFile] = []
 
     /// Where the video is. Not stored, since the folder can be moved.
     var folder: URL
+
+    /// The name a file gets that it is saved as.
+    var savedName: String { name.asFileName + ".mp4" }
 }
 
 extension Video: Codable {
     private enum CodingKeys: CodingKey {
-        case id, name, owner, kind, shape, request, style, status, created, files, current, versions, work
+        case id, name, owner, kind, shape, request, style, status, created, files, current, versions, work, saved
     }
 
     /// A field added later is read with `decodeIfPresent` and a starting value, so that older files still open.
@@ -99,6 +110,7 @@ extension Video: Codable {
         current = try fields.decodeIfPresent(Int.self, forKey: .current)
         versions = try fields.decodeIfPresent([VersionInfo].self, forKey: .versions) ?? []
         work = try fields.decodeIfPresent([WorkInfo].self, forKey: .work) ?? []
+        saved = try fields.decodeIfPresent([SavedFile].self, forKey: .saved) ?? []
         folder = URL(filePath: "/")
     }
 }
