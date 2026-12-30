@@ -42,6 +42,9 @@ struct Keychain: Sendable {
         if status != errSecItemNotFound { try check(status) }
     }
 
+    /// The last characters of a secret, all that is ever shown of it.
+    static func ending(of secret: String) -> String { String(secret.suffix(min(4, secret.count / 2))) }
+
     private func check(_ status: OSStatus) throws {
         guard status == errSecSuccess else { throw Problem(status: status) }
     }

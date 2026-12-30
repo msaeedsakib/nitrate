@@ -38,23 +38,31 @@ struct VideoList: View {
             if videos.isEmpty && damaged.isEmpty { empty }
         }
         .toolbar {
-            Button("New video", systemImage: "plus") { model.page = .newVideo(channel: nil) }
+            // The channel's page has no title in the bar that would keep the button at the right.
+            ToolbarSpacer(.flexible)
+            ToolbarItem {
+                Button("New video", systemImage: "plus") { model.page = .newVideo(channel: owner?.channel) }
+            }
         }
         .asks(for: $deletion)
     }
 
     private var empty: some View {
         ContentUnavailableView {
-            Label(owner == nil ? "No videos yet" : "No videos in Other", systemImage: owner == nil ? "film.stack" : "tray")
+            Label(owner == .other ? "No videos in Other" : "No videos yet", systemImage: owner == .other ? "tray" : "film.stack")
         } description: {
-            Text(
-                owner == nil
-                    ? "Start a new video here or ask your connected agent to make one."
-                    : "For a video without a YouTube channel, choose Other when you start a new video or ask your connected agent to make one for Other."
-            )
+            switch owner {
+            case nil: Text("Start a new video here or ask your connected agent to make one.")
+            case .other:
+                Text(
+                    "For a video without a YouTube channel, choose Other when you start a new video or ask your connected agent to make one for Other."
+                )
+            case .channel(let id):
+                Text("Click New video or ask your agent to make a video for “\(model.channels.name(of: .channel(id)))”.")
+            }
         } actions: {
             HStack {
-                Button("New video") { model.page = .newVideo(channel: nil) }.buttonStyle(.borderedProminent)
+                Button("New video") { model.page = .newVideo(channel: owner?.channel) }.buttonStyle(.borderedProminent)
                 Button("Connect an agent") { model.page = .connectAgent }
             }
         }
@@ -66,19 +74,12 @@ private struct VideoRow: View {
     let video: Video
     let delete: () -> Void
 
-    private var owner: String {
-        switch video.owner {
-        case .other: "Other"
-        case .channel(let id): id
-        }
-    }
-
     var body: some View {
         Row(name: video.name, open: open) {
             Thumbnail(picture: model.pictures.picture(of: video), symbol: "film")
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.name).font(.headline)
-                Text(owner).foregroundStyle(.secondary)
+                Text(model.channels.name(of: video.owner)).foregroundStyle(.secondary)
             }
             Spacer()
             if model.line.failed(.save, for: video.id) != nil {

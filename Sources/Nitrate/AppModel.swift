@@ -24,17 +24,35 @@ final class AppModel {
     let agentServer: AgentServer
     let models: Models
     let media: MediaMaker
-    var page = Page.allVideos
+    let youtube: YouTube
+    let channels: Channels
+    var page = Page.allVideos {
+        didSet { if page != oldValue { identityIsOpen = false } }
+    }
+    /// Whether the channel's page shows the fields of its identity. It starts with them when the channel has just been
+    /// connected.
+    var identityIsOpen = false
     var editor: Editor?
     /// Why the last edits could not be written.
     var notSaved: String?
     /// The user's files that could not be copied into a video, until its page is left.
     var notCopied: [UUID: [(file: URL, reason: String)]] = [:]
+    /// Why no channel was connected.
+    var notConnected: String?
+    /// What a sign-in did, when the page that is open does not show it.
+    var signedIn: String?
+    /// Goes up when the settings have to show the Google API client.
+    private(set) var clientAsked = 0
+    /// Brings the main window to the front, over other apps too.
+    @ObservationIgnored var comeToFront: () -> Void = {}
+    @ObservationIgnored var showSettings: () -> Void = {}
 
     init(places: Places) {
         self.places = places
         library = Library(places: places)
-        styles = Styles(places: places, library: library)
+        youtube = YouTube(places: places)
+        channels = Channels(places: places, youtube: youtube)
+        styles = Styles(places: places, library: library, channels: channels)
         pictures = Pictures(places: places, library: library)
         line = JobLine(places: places, library: library)
         agentServer = AgentServer(port: places.port)
@@ -54,5 +72,30 @@ final class AppModel {
         line.beforeCloning = { [weak self] id in
             if self?.editor?.video == id { try self?.editor?.session?.write() }
         }
+    }
+
+    /// Has the user connect a channel, or sign in again to one that is there.
+    func connectChannel(again before: Channel? = nil) async {
+        do {
+            let connected = try await channels.connect()
+            let name = channels.channel(connected.id)?.name ?? ""
+            if let before, before.id != connected.id {
+                signedIn = "You chose “\(name)” at Google. The sign-in for “\(before.name)” hasn’t changed."
+            } else if case .renewed = connected {
+                signedIn = "You’re signed in to “\(name)” again."
+            }
+            if case .renewed = connected {} else {
+                page = .channel(connected.id)
+                identityIsOpen = channels.channel(connected.id)?.identity == nil
+            }
+        } catch ConnectProblem.noClient {
+            clientAsked += 1
+            return showSettings()
+        } catch is CancellationError {
+            return
+        } catch {
+            notConnected = error.localizedDescription
+        }
+        comeToFront()
     }
 }

@@ -5,6 +5,7 @@ struct VideoAnswer: Encodable {
     let id: UUID
     let name: String
     let `for`: String
+    let channel: ChannelAnswer?
     let kind: Kind?
     let shape: Shape
     let request: String
@@ -28,6 +29,7 @@ struct VideoAnswer: Encodable {
         id = video.id
         name = video.name
         `for` = video.owner.forAgents
+        channel = ChannelAnswer(video.owner, model)
         kind = video.kind
         shape = video.shape
         request = video.request
@@ -46,6 +48,27 @@ struct VideoAnswer: Encodable {
         saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
         jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
         self.contents = contents
+    }
+}
+
+/// The channel of a video, with its identity and what that counts for.
+struct ChannelAnswer: Encodable {
+    let id: String
+    let name: String
+    let identity: IdentityAnswer?
+    let about: String
+
+    /// Nothing for "Other".
+    @MainActor
+    init?(_ owner: Owner, _ model: AppModel) {
+        guard let channel = owner.channel else { return nil }
+        id = channel
+        name = model.channels.name(of: owner)
+        identity = model.channels.identity(of: owner).map { IdentityAnswer($0, model) }
+        about =
+            identity == nil
+            ? "This channel has no identity. The user's request alone counts."
+            : "The user's request wins over the channel's identity."
     }
 }
 
@@ -90,10 +113,6 @@ extension Date {
 }
 
 extension Owner {
-    var forAgents: String {
-        switch self {
-        case .other: "Other"
-        case .channel(let id): id
-        }
-    }
+    /// As the tools give and take it.
+    var forAgents: String { channel ?? "Other" }
 }

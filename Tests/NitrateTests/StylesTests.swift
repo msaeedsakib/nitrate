@@ -8,7 +8,8 @@ final class StylesTests {
     private let home = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     private lazy var places = Places(home: home)
     private lazy var library = Library(places: places)
-    private lazy var styles = Styles(places: places, library: library)
+    private lazy var channels = Channels(places: places, youtube: YouTube(places: places))
+    private lazy var styles = Styles(places: places, library: library, channels: channels)
 
     deinit {
         try? FileManager.default.removeItem(at: home)
@@ -18,7 +19,7 @@ final class StylesTests {
         let museum = try #require(styles.list.first { $0.name == "Museum" })
         try styles.remove(museum.id)
 
-        let again = Styles(places: places, library: library).list
+        let again = Styles(places: places, library: library, channels: channels).list
         #expect(again == styles.list)
         #expect(again.count == 15)
         #expect(!again.contains { $0.name == "Museum" })

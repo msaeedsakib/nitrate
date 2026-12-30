@@ -13,6 +13,14 @@ struct MainWindow: View {
         }
         .frame(minWidth: 860, minHeight: 560)
         .alert("Couldn’t save your changes", because: $model.notSaved)
+        .alert("Couldn’t connect the channel", because: $model.notConnected)
+        .alert(
+            model.signedIn ?? "",
+            isPresented: Binding(get: { model.signedIn != nil }, set: { if !$0 { model.signedIn = nil } })
+        ) {}
+        .sheet(isPresented: Binding(get: { model.channels.isConnecting }, set: { _ in })) {
+            WaitingForGoogle(channels: model.channels)
+        }
         .environment(model)
     }
 }
@@ -27,6 +35,21 @@ private struct Bar: View {
     var body: some View {
         List(selection: selection) {
             Label("All videos", systemImage: "film.stack").tag(Page.allVideos)
+            ForEach(model.channels.present) { channel in
+                HStack {
+                    Label {
+                        Text(channel.name)
+                    } icon: {
+                        ChannelPicture(channel: channel, size: 18)
+                    }
+                    if channel.status == .needsSignIn {
+                        Spacer()
+                        NeedsSignIn(channel: channel).labelStyle(.iconOnly)
+                    }
+                }
+                .lineLimit(1)
+                .tag(Page.channel(channel.id))
+            }
             Label("Other", systemImage: "tray").tag(Page.other)
             Label("Channels", systemImage: "person.2.crop.square.stack").tag(Page.channels)
             Label("Styles", systemImage: "paintpalette").tag(Page.styles)
@@ -55,7 +78,7 @@ private struct PageView: View {
         switch page {
         case .allVideos: VideoList(owner: nil).navigationTitle("All videos")
         case .other: VideoList(owner: .other).navigationTitle("Other")
-        case .channels: Color.clear.navigationTitle("Channels")
+        case .channels: ChannelList().navigationTitle("Channels")
         case .styles: StyleList().navigationTitle("Styles")
         case .connectAgent: ConnectAgent().navigationTitle("Connect an agent")
         case .newVideo(let channel): VideoFields(video: nil, channel: channel)
@@ -65,7 +88,9 @@ private struct PageView: View {
             } else {
                 VideoFields(video: id)
             }
-        case .form, .channel: Color.clear.navigationTitle("")
+        case .channel(let id):
+            if let channel = model.channels.channel(id) { ChannelPage(channel: channel).id(id) }
+        case .form: Color.clear.navigationTitle("")
         }
     }
 }

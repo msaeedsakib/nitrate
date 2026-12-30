@@ -14,7 +14,7 @@ struct SmallPicture: View {
     }
 
     @concurrent
-    private nonisolated static func load(_ file: URL?) async -> CGImage? {
+    nonisolated static func load(_ file: URL?) async -> CGImage? {
         file.flatMap(read)
     }
 

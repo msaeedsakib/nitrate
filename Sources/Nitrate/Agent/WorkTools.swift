@@ -6,13 +6,15 @@ extension AgentTools {
         struct Started: Encodable {
             let folder: String
             let about: String
+            let channel: ChannelAnswer?
         }
         return AgentTool(
             name: "start_change",
             description: """
                 Makes a new working folder for a video and gives its path. It holds the current version with the user's edits, \
                 and the answer says which fields of video.json those are. For a video that is Not made yet it holds only the \
-                links to the video's files and media. create_video has given the first one already.
+                links to the video's files and media. create_video has given the first one already. A channel video comes with \
+                the channel's identity; the user's request wins over it.
                 """,
             input: input(["video": video], required: ["video"])
         ) { arguments, _ in
@@ -20,7 +22,7 @@ extension AgentTools {
             let folder = try model.library.startWork(video.id)
             let about =
                 video.current == nil ? emptyFolder : "The working folder holds the current version. \(aboutEdits)"
-            return .json(Started(folder: folder.path, about: about))
+            return .json(Started(folder: folder.path, about: about, channel: ChannelAnswer(video.owner, model)))
         }
     }
 
@@ -103,19 +105,27 @@ extension AgentTools {
             guard try open(video.id, folder, model.library).shape == video.shape else {
                 throw ToolProblem(message: "Not taken in. The video got another shape while the working folder was checked.")
             }
-            let told = try takeIn(video.id, folder, contents, checked, model.library)
-            let answer = "Taken in. The working folder is closed. \(nextChange)"
-            if told.isEmpty { return .text(answer) }
-            let differences = told.map { "- \($0)" }.joined(separator: "\n")
+            let taken = try takeIn(video.id, folder, contents, checked, model.library)
+            var answer = "Taken in. The working folder is closed. \(nextChange)"
+            if try model.library.existing(video.id).kind == .short,
+                Times(taken.contents).length > longestShort + Frames.tolerance
+            {
+                answer += "\nThe video is a Short and longer than 3 minutes. YouTube will treat it as a normal video."
+            }
+            if taken.told.isEmpty { return .text(answer) }
+            let differences = taken.told.map { "- \($0)" }.joined(separator: "\n")
             return .text("\(answer)\nThis is not as it was handed over:\n\(differences)")
         }
     }
 
+    /// In seconds. YouTube still takes a video of exactly this length as a Short.
+    private static let longestShort = 180.0
+
     /// Makes the next version. When the agent started from something, its change is merged with what the user has now. Gives
-    /// what the agent has to know about that.
+    /// the contents of the version and what the agent has to know about the merge.
     private static func takeIn(
         _ id: UUID, _ folder: URL, _ contents: Contents, _ checked: Checked, _ library: Library
-    ) throws -> [String] {
+    ) throws -> Merged {
         library.beforeTakingIn.forEach { $0(id) }
         var merged = Merged(contents: contents, told: [])
         if let start = try library.work(at: folder, of: id).start {
@@ -130,7 +140,7 @@ extension AgentTools {
                     + "Begin the change again with start_change.")
         }
         try library.takeIn(id, folder: folder, contents: merged.contents)
-        return merged.told
+        return merged
     }
 
     /// The video, when this working folder can be handed over for it. Asked again after the check, since the video can change

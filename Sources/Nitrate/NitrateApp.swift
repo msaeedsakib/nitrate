@@ -60,6 +60,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
         window.edits = { [model] in model.editor?.session }
+        model.showSettings = { [weak self] in self?.showSettings() }
+        model.comeToFront = { [weak self] in
+            self?.window.makeKeyAndOrderFront(nil)
+            // macOS may refuse to make the app active while the user is in the browser, but not to show its window.
+            self?.window.orderFrontRegardless()
+            NSApp.activate()
+        }
         window.makeKeyAndOrderFront(nil)
         model.line.added = Outside.askToNotify
         model.line.ended = { [model] job, outcome in Notices.post(job, outcome: outcome, model: model) }
@@ -67,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.media.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
         Task { await model.models.load() }
+        Task { await model.channels.readAgain() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

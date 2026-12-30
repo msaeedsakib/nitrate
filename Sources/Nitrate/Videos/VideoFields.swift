@@ -25,7 +25,7 @@ struct VideoFields: View {
                     }
                     .asks(for: $deletion)
             } else if video == nil {
-                UncreatedVideo()
+                UncreatedVideo(channel: channel)
             }
         }
         .toolbar { BackToVideos() }
@@ -55,23 +55,40 @@ private struct UncreatedVideo: View {
     @Environment(AppModel.self) private var model
     @Local private var name = ""
     @Local private var owner: Owner?
+    /// Until one is picked, the usual kind of the channel is taken.
+    @Local private var pickedKind: Kind?
     @Local private var shape: Shape?
     @Local private var request = ""
     @Local private var style: StyleChoice?
     @Local private var files: [URL] = []
     @Local private var failure: String?
 
+    init(channel: String?) {
+        _owner = Local(initialValue: channel.map { .channel($0) })
+    }
+
+    /// Nothing without a channel.
+    private var kind: Kind? {
+        guard let owner, owner != .other else { return nil }
+        return pickedKind ?? model.channels.identity(of: owner)?.usualKind
+    }
+
     private var missing: [String] {
         var missing: [String] = []
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { missing.append("a name") }
         if owner == nil { missing.append("who it’s for") }
-        if shape == nil { missing.append("a shape") }
+        if owner?.channel != nil {
+            if kind == nil { missing.append("a kind of video") }
+        } else if shape == nil {
+            missing.append("a shape")
+        }
         return missing
     }
 
     var body: some View {
         Fields(
-            name: $name, owner: $owner, shape: $shape, request: $request, style: $style, files: files,
+            name: $name, owner: $owner, kind: Binding(get: { kind }, set: { pickedKind = $0 }), shape: $shape,
+            request: $request, style: $style, files: files,
             add: { new in files += new.filter { !files.contains($0) } },
             remove: { file in files.removeAll { $0 == file } }
         )
@@ -95,10 +112,10 @@ private struct UncreatedVideo: View {
     }
 
     private func create() {
-        guard let owner, let shape else { return }
+        guard let owner, let shape = kind?.shape ?? shape else { return }
         do {
             let video = try model.library.create(
-                NewVideo(name: name, owner: owner, shape: shape, request: request, style: style))
+                NewVideo(name: name, owner: owner, kind: kind, shape: shape, request: request, style: style))
             model.add(files, to: video.id)
             model.page = .video(video.id)
         } catch {
@@ -112,7 +129,18 @@ private struct StoredVideo: View {
     /// What stands in the name's field while it is typed in, and the name from before, which comes back when it is emptied.
     @Local private var typed: (name: String, before: String)?
     @Local private var failure: String?
+    /// Why it could not be moved.
+    @Local private var notMoved: String?
     let video: Video
+
+    private var owner: Binding<Owner?> {
+        Binding(
+            get: { (model.library.video(video.id) ?? video).owner },
+            set: { owner in
+                guard let owner else { return }
+                do { try model.library.move(video.id, to: owner) } catch { notMoved = error.localizedDescription }
+            })
+    }
 
     private var name: Binding<String> {
         Binding(
@@ -127,14 +155,15 @@ private struct StoredVideo: View {
 
     var body: some View {
         Fields(
-            name: name, owner: Binding(stored(\.owner)), shape: Binding(stored(\.shape)), request: stored(\.request),
-            style: stored(\.style), shapeIsFixed: video.current != nil,
+            name: name, owner: owner, kind: stored(\.kind), shape: Binding(stored(\.shape)), request: stored(\.request),
+            style: stored(\.style), whyItStays: model.library.canMove(video), isMade: video.current != nil,
             files: video.files.map { video.folder.appending(path: "files/\($0)") }, notCopied: model.notCopied[video.id] ?? [],
             nameLeft: { typed = nil },
             add: { model.add($0, to: video.id) },
             remove: { file in attempt { try model.library.removeFile(file.lastPathComponent, from: video.id) } }
         )
         .alert("Couldn’t save your changes", because: $failure)
+        .alert("Couldn’t move “\(video.name)”", because: $notMoved)
         .onDisappear { model.notCopied[video.id] = nil }
     }
 
@@ -154,13 +183,18 @@ private struct StoredVideo: View {
 }
 
 private struct Fields: View {
+    @Environment(AppModel.self) private var model
     @FocusState private var isNaming: Bool
     @Binding var name: String
     @Binding var owner: Owner?
+    @Binding var kind: Kind?
     @Binding var shape: Shape?
     @Binding var request: String
     @Binding var style: StyleChoice?
-    var shapeIsFixed = false
+    /// Why the owner cannot be changed.
+    var whyItStays: String?
+    /// Then the kind and the shape are fixed.
+    var isMade = false
     let files: [URL]
     var notCopied: [(file: URL, reason: String)] = []
     var nameLeft = {}
@@ -173,19 +207,32 @@ private struct Fields: View {
                 TextField(text: $name, prompt: Text("A name just for Nitrate")) { needed("Name", name.isEmpty) }
                     .focused($isNaming)
                     .onSubmit(nameLeft)
-                Picker(selection: $owner) {
-                    if owner == nil { Text("Choose a channel or Other").tag(Owner?.none) }
-                    Text("Other").tag(Owner?.some(.other))
-                } label: {
-                    needed("For", owner == nil)
-                }
-                if shapeIsFixed {
-                    LabeledContent {
-                        Text(shape?.title ?? "")
+                if let owner, let whyItStays {
+                    fixed("For", model.channels.name(of: owner), whyItStays)
+                } else {
+                    Picker(selection: $owner) {
+                        if owner == nil { Text("Choose a channel or Other").tag(Owner?.none) }
+                        ForEach(owners, id: \.self) { Text(model.channels.name(of: $0)).tag(Owner?.some($0)) }
                     } label: {
-                        Text("Shape")
-                        Text("You can’t change the shape once your agent has made the video.")
+                        needed("For", owner == nil)
                     }
+                }
+                if owner?.channel != nil {
+                    if isMade {
+                        fixed(
+                            "Kind", kind?.title ?? "",
+                            "You can’t change the kind once your agent has made the video. Ask your agent to make a second video in the other shape."
+                        )
+                    } else {
+                        Picker(selection: $kind) {
+                            ForEach([Kind.short, .normal], id: \.self) { Text($0.title).tag(Kind?.some($0)) }
+                        } label: {
+                            needed("Kind", kind == nil)
+                        }
+                        .pickerStyle(.radioGroup)
+                    }
+                } else if isMade {
+                    fixed("Shape", shape?.title ?? "", "You can’t change the shape once your agent has made the video.")
                 } else {
                     Picker(selection: $shape) {
                         ForEach([Shape.vertical, .horizontal], id: \.self) { Text($0.title).tag(Shape?.some($0)) }
@@ -196,19 +243,8 @@ private struct Fields: View {
                 }
             }
             Section("Request") {
-                TextEditor(text: $request)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(height: 120)
-                    .overlay(alignment: .topLeading) {
-                        if request.isEmpty {
-                            Text("Describe the video you’d like your agent to make.")
-                                .foregroundStyle(Color(.placeholderTextColor))
-                                .padding(.leading, 5)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .accessibilityLabel("Request")
+                LongText(
+                    label: "Request", hint: "Describe the video you’d like your agent to make.", text: $request, height: 120)
             }
             Section {
                 StylePicker(style: $style)
@@ -244,6 +280,21 @@ private struct Fields: View {
             }
         }
         .onChange(of: isNaming) { if !isNaming { nameLeft() } }
+    }
+
+    /// A video of a channel that was removed keeps it, though it is no longer offered.
+    private var owners: [Owner] {
+        let offered = model.channels.present.map { Owner.channel($0.id) } + [.other]
+        return if let owner, !offered.contains(owner) { [owner] + offered } else { offered }
+    }
+
+    private func fixed(_ label: String, _ value: String, _ why: String) -> some View {
+        LabeledContent {
+            Text(value)
+        } label: {
+            Text(label)
+            Text(why)
+        }
     }
 
     private func needed(_ label: String, _ isMissing: Bool) -> some View {
