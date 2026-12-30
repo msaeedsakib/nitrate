@@ -21,6 +21,8 @@ struct VideoAnswer: Encodable {
     let making: [String]
     let saved: [SavedAnswer]
     let jobs: [JobAnswer]
+    /// Only a channel video has one.
+    let form: FormAnswer?
     /// The current version, when it is asked for.
     let contents: Contents?
 
@@ -47,7 +49,50 @@ struct VideoAnswer: Encodable {
         making = model.media.jobs.filter { $0.video == video.id }.map(\.name)
         saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
         jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
+        form = video.owner.channel.map { FormAnswer(video, on: model.channels.channel($0)) }
         self.contents = contents
+    }
+}
+
+/// The settings a video has for YouTube, also those nobody has set.
+struct FormAnswer: Encodable {
+    let title: String
+    let description: String
+    let tags: [String]
+    let visibility: Visibility
+    /// `now`, or a date and time.
+    let when: String
+    /// Without one YouTube picks a picture.
+    let thumbnail: String?
+    let playlists: [Playlist]
+    /// YouTube's ID, or empty when it is left to YouTube.
+    let category: String
+    let madeForKids: Bool
+    let tellSubscribers: Bool
+    let altered: Bool
+    let paidPromotion: Bool
+    let embedding: Bool
+    let licence: Licence
+    /// What still keeps the video from being posted.
+    let notYet: [String]
+
+    init(_ video: Video, on channel: Channel?) {
+        let values = video.formValues(on: channel)
+        title = values.title
+        description = values.description
+        tags = values.tags
+        visibility = values.visibility
+        when = values.when.date?.forAgents ?? "now"
+        thumbnail = values.thumbnail.map { video.folder.appending(path: $0).path }
+        playlists = values.playlists
+        category = if case .id(let id) = values.category { id } else { "" }
+        madeForKids = values.madeForKids
+        tellSubscribers = values.tellSubscribers
+        altered = values.altered
+        paidPromotion = values.paidPromotion
+        embedding = values.embedding
+        licence = values.licence
+        notYet = video.formProblems(on: channel).map { $0 == .notMade ? "The video is not made yet." : $0.text }
     }
 }
 

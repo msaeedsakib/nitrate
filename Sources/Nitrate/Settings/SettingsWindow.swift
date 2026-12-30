@@ -6,7 +6,7 @@ struct SettingsWindow: View {
 
     var body: some View {
         ScrollViewReader { scroll in
-            Form {
+            SwiftUI.Form {
                 KeySection(models: model.models)
                 ModelsSection(models: model.models)
                 ClientSection(channels: model.channels).id("client")

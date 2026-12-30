@@ -90,7 +90,8 @@ private struct PageView: View {
             }
         case .channel(let id):
             if let channel = model.channels.channel(id) { ChannelPage(channel: channel).id(id) }
-        case .form: Color.clear.navigationTitle("")
+        case .form(let id):
+            if let video = model.library.video(id) { FormPage(video: video).id(id) }
         }
     }
 }

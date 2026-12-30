@@ -17,6 +17,8 @@ struct Channel: Codable, Identifiable, Sendable {
     var connected = Date.now
     /// Nothing until it is filled in.
     var identity: Identity?
+    /// The settings its last upload was uploaded with.
+    var lastUpload: FormValues?
 }
 
 /// What a sign-in did, with the ID of the channel that was picked at Google.

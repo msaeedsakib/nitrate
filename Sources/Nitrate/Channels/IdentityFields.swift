@@ -17,7 +17,7 @@ struct IdentityFields: View {
     }
 
     var body: some View {
-        Form {
+        SwiftUI.Form {
             Section("About") {
                 LongText(
                     label: "About", hint: "What’s this channel about? A sentence or two is enough.", text: $identity.about,

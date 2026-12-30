@@ -61,6 +61,9 @@ final class AppModel {
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
         }
+        library.moved.append { [weak self] id in
+            if self?.page == .form(id), self?.library.video(id)?.owner == .other { self?.page = .video(id) }
+        }
         library.leaving.append { [weak self] id in await self?.line.cancelAll(of: id) }
         library.gone.append { [weak self] id in Task { await self?.line.cancelAll(of: id) } }
         library.beforeTakingIn.append { [weak self] id in

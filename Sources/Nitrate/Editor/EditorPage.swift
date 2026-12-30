@@ -39,6 +39,10 @@ struct EditorPage: View {
                     .help("Video details")
                 Button("Save as MP4…", systemImage: "square.and.arrow.down") { Task { await save() } }
                     .help("Save as MP4…")
+                if video.owner != .other {
+                    Button("Post to YouTube…", systemImage: "paperplane") { model.page = .form(video.id) }
+                        .help("Post to YouTube…")
+                }
             }
         }
         .sheet(isPresented: $showsDetails) { VideoDetails(video: video) }
