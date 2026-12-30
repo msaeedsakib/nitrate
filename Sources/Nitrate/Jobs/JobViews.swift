@@ -70,7 +70,9 @@ struct VideoJobs: View {
     var body: some View {
         let jobs = model.line.jobs.filter { $0.video == video.id }
         let files = video.saved
-        let posts = video.posts.filter { !$0.undone.isEmpty || !model.followUps.waiting(for: $0.id).isEmpty }
+        let posts = video.posts.filter {
+            !$0.deleted && (!$0.undone.isEmpty || !model.followUps.waiting(for: $0.id).isEmpty)
+        }
         if !jobs.isEmpty || !posts.isEmpty || !files.isEmpty {
             JobList(padding: 20, tallest: tallest) {
                 ForEach(jobs) { job in

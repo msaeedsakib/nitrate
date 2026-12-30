@@ -15,11 +15,13 @@ struct PostLinks: View {
                     }
                 } label: {
                     Text("Posted on \(post.posted.formatted(date: .abbreviated, time: .shortened))")
-                    if let date = post.goesPublic {
+                    if post.deleted {
+                        Text("Deleted on YouTube")
+                    } else if let date = post.goesPublic {
                         Text("Goes public on \(date.formatted(date: .abbreviated, time: .shortened))")
                     }
                 }
-                MissingParts(video: video, post: post)
+                if !post.deleted { MissingParts(video: video, post: post) }
             }
         }
     }

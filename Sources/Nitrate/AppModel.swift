@@ -28,9 +28,30 @@ final class AppModel {
     let channels: Channels
     let online = Online()
     let followUps: FollowUps
-    var page = Page.allVideos {
-        didSet { if page != oldValue { identityIsOpen = false } }
+    let postEditor: PostEditor
+    /// Leaving a form with changes that were not sent to YouTube asks first.
+    var page: Page {
+        get { shownPage }
+        set {
+            if newValue == shownPage { return }
+            guard postedForm?.isChanged == true else { return shownPage = newValue }
+            Task {
+                askedPage = newValue
+                if await mayLeave() { shownPage = newValue }
+                askedPage = nil
+            }
+        }
     }
+    /// The page the user chose, while the window asks about changes that were not sent.
+    private(set) var askedPage: Page?
+    private var shownPage = Page.allVideos {
+        didSet { (identityIsOpen, postedForm) = (false, nil) }
+    }
+    /// The open form of a posted video.
+    var postedForm: PostedForm?
+    /// Is told whether the user leaves changes behind that were not sent. While it is there the window asks.
+    private var leaving: CheckedContinuation<Bool, Never>?
+    var asksToLeave: Bool { leaving != nil }
     /// Whether the channel's page shows the fields of its identity. It starts with them when the channel has just been
     /// connected.
     var identityIsOpen = false
@@ -57,6 +78,7 @@ final class AppModel {
         styles = Styles(places: places, library: library, channels: channels)
         pictures = Pictures(places: places, library: library)
         followUps = FollowUps(places: places, youtube: youtube, library: library, channels: channels, online: online)
+        postEditor = PostEditor(youtube: youtube, library: library, channels: channels, followUps: followUps)
         line = JobLine(
             places: places, library: library, channels: channels, online: online,
             steps: [.save: SaveStep(), .upload: UploadStep(youtube: youtube)])
@@ -64,6 +86,7 @@ final class AppModel {
         models = Models(places: places)
         media = MediaMaker(places: places, google: models.google, library: library)
         library.gone.append { [weak self] id in
+            if self?.postedForm?.video == id { self?.leave(true) }
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
         }
         library.moved.append { [weak self] id in
@@ -105,6 +128,22 @@ final class AppModel {
         followUps.resume()
     }
 
+    /// Whether the window may go away or show something else. While a form has changes that were not sent to YouTube it asks the
+    /// user, and drops them on yes. A second question while the first one stands counts as no.
+    func mayLeave() async -> Bool {
+        guard postedForm?.isChanged == true else { return true }
+        if asksToLeave { return false }
+        comeToFront()
+        return await withCheckedContinuation { leaving = $0 }
+    }
+
+    /// The answer to `mayLeave`.
+    func leave(_ leaves: Bool) {
+        if leaves { postedForm?.drop() }
+        leaving?.resume(returning: leaves)
+        leaving = nil
+    }
+
     /// Has the user connect a channel, or sign in again to one that is there.
     func connectChannel(again before: Channel? = nil) async {
         do {
@@ -115,7 +154,7 @@ final class AppModel {
             } else if case .renewed = connected {
                 signedIn = "You’re signed in to “\(name)” again."
             }
-            if case .renewed = connected {} else {
+            if case .renewed = connected {} else if await mayLeave() {
                 page = .channel(connected.id)
                 identityIsOpen = channels.channel(connected.id)?.identity == nil
             }

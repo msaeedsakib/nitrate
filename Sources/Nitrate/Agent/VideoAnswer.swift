@@ -113,6 +113,8 @@ struct PostAnswer: Encodable {
     let posted: String
     /// Only while it is still ahead.
     let goesPublic: String?
+    /// Whether YouTube no longer has it.
+    let deleted: Bool
     /// What did not get through. The user can try it again in the app.
     let missing: [Missing]
 
@@ -120,6 +122,7 @@ struct PostAnswer: Encodable {
         link = post.link.absoluteString
         posted = post.posted.forAgents
         goesPublic = post.goesPublic?.forAgents
+        deleted = post.deleted
         missing = post.undone.map {
             switch $0.part {
             case .thumbnail: Missing(part: "thumbnail", playlist: nil, reason: $0.reason)

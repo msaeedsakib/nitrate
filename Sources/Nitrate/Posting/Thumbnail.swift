@@ -40,6 +40,10 @@ enum Thumbnail {
         return "files/\(copy.lastPathComponent)"
     }
 
+    /// `ready` away from the main thread.
+    @concurrent
+    static func load(_ file: URL) async throws -> (Data, String) { try ready(file) }
+
     /// The bytes for YouTube and their type. What is not a JPEG or PNG below the limit becomes a JPEG that is.
     static func ready(_ file: URL) throws -> (Data, String) {
         let data = try Data(contentsOf: file)

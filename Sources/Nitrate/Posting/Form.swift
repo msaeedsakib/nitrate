@@ -74,14 +74,46 @@ struct Form: Hashable, Codable, Sendable {
     /// video alone never comes from another.
     func values(last: FormValues?) -> FormValues {
         let start = FormValues()
-        let last = last ?? start
-        return FormValues(
-            title: title ?? start.title, description: description ?? start.description, tags: tags ?? start.tags,
-            visibility: visibility ?? last.visibility, when: when ?? start.when, thumbnail: thumbnail ?? start.thumbnail,
-            playlists: playlists ?? last.playlists, category: category ?? last.category,
-            madeForKids: madeForKids ?? last.madeForKids, tellSubscribers: tellSubscribers ?? last.tellSubscribers,
-            altered: altered ?? last.altered, paidPromotion: paidPromotion ?? last.paidPromotion,
-            embedding: embedding ?? last.embedding, licence: licence ?? last.licence)
+        var base = last ?? start
+        (base.title, base.description, base.tags) = (start.title, start.description, start.tags)
+        (base.when, base.thumbnail) = (start.when, start.thumbnail)
+        return values(over: base)
+    }
+
+    /// Lays what was set over other values. A date does not stay with a video that is no longer public.
+    func values(over base: FormValues) -> FormValues {
+        var values = FormValues(
+            title: title ?? base.title, description: description ?? base.description, tags: tags ?? base.tags,
+            visibility: visibility ?? base.visibility, when: when ?? base.when, thumbnail: thumbnail ?? base.thumbnail,
+            playlists: playlists ?? base.playlists, category: category ?? base.category,
+            madeForKids: madeForKids ?? base.madeForKids, tellSubscribers: tellSubscribers ?? base.tellSubscribers,
+            altered: altered ?? base.altered, paidPromotion: paidPromotion ?? base.paidPromotion,
+            embedding: embedding ?? base.embedding, licence: licence ?? base.licence)
+        if values.visibility != .public { values.when = .now }
+        return values
+    }
+
+    /// Keeps only the fields that differ from these values.
+    mutating func drop(sameAs base: FormValues) {
+        func drop<Value: Equatable>(_ field: WritableKeyPath<Form, Value?>, _ value: Value) {
+            if self[keyPath: field] == value { self[keyPath: field] = nil }
+        }
+        drop(\.title, base.title)
+        drop(\.description, base.description)
+        drop(\.tags, base.tags)
+        drop(\.visibility, base.visibility)
+        drop(\.when, base.when)
+        if thumbnail == base.thumbnail { thumbnail = nil }
+        if let playlists, Set(playlists.map(\.id)) == Set(base.playlists.map(\.id)) {
+            (self.playlists, playlistsOf) = (nil, nil)
+        }
+        drop(\.category, base.category)
+        drop(\.madeForKids, base.madeForKids)
+        drop(\.tellSubscribers, base.tellSubscribers)
+        drop(\.altered, base.altered)
+        drop(\.paidPromotion, base.paidPromotion)
+        drop(\.embedding, base.embedding)
+        drop(\.licence, base.licence)
     }
 }
 

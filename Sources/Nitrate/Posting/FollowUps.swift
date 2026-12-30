@@ -124,9 +124,12 @@ final class FollowUps {
         if let entry { await running[entry.id]?.value }
     }
 
-    /// Takes off a part that is still on its way, so that it cannot undo a later change.
-    func drop(_ part: Undone.Part, of post: String) {
+    /// Takes off a part that is still on its way, so that it cannot undo a later change. Gives whether there was one.
+    @discardableResult
+    func drop(_ part: Undone.Part, of post: String) -> Bool {
+        let waits = waiting(for: post).contains { $0.isSame(as: part) }
         drop { $0.post == post && $0.step.part?.isSame(as: part) == true }
+        return waits
     }
 
     /// Takes off the thumbnails and playlists for a channel.
@@ -163,7 +166,7 @@ final class FollowUps {
             case .thumbnail(let path):
                 guard let post = entry.post else { break }
                 if library.video(entry.video)?.kind == .short { try await waitForProcessing(of: post, entry) }
-                let (data, type) = try await Self.picture(at: path)
+                let (data, type) = try await Thumbnail.load(URL(filePath: path))
                 try await youtube.setThumbnail(data, type: type, video: post, channel: entry.channel)
             case .playlist(let playlist):
                 guard let post = entry.post else { break }
@@ -194,11 +197,6 @@ final class FollowUps {
             asked += 1
             try await Task.sleep(for: asked < 20 ? processingPause : processingPause * 10)
         }
-    }
-
-    @concurrent
-    private nonisolated static func picture(at path: String) async throws -> (Data, String) {
-        try Thumbnail.ready(URL(filePath: path))
     }
 
     /// Takes off a step that is over, and writes on the post whether its part got through.

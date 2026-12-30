@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The form for posting a channel video. What is filled in is saved by itself.
+/// The form for posting a channel video. What is filled in is saved by itself. That of a posted video shows what is on YouTube,
+/// and what is changed goes there with a button.
 struct FormPage: View {
     @Environment(AppModel.self) private var model
     @Local private var failure: String?
@@ -16,9 +17,24 @@ struct FormPage: View {
         model.line.jobs.first { $0.video == video.id && $0.type == .upload }
     }
 
-    /// What the last upload was sent with, once it is posted.
-    private var posted: Post? {
-        upload == nil ? video.posts.last : nil
+    private var isPosted: Bool { upload == nil && !video.posts.isEmpty }
+
+    /// Nothing for a moment after the page was opened too.
+    private var posted: PostedForm? {
+        isPosted && model.postedForm?.video == video.id ? model.postedForm : nil
+    }
+
+    /// Whether nothing can be changed at this moment.
+    private var isLocked: Bool {
+        guard isPosted else { return upload?.isUnfinished == true }
+        return posted?.remote == nil || posted?.isSending == true || channel?.status != .connected
+    }
+
+    /// YouTube is read again when it changes.
+    private struct Shown: Hashable {
+        let isPosted: Bool
+        let post: String?
+        let status: ChannelStatus?
     }
 
     var body: some View {
@@ -35,7 +51,7 @@ struct FormPage: View {
                     }
                 } label: {
                     Text("Channel")
-                    if posted == nil, channel?.lastUpload != nil {
+                    if !isPosted, channel?.lastUpload != nil {
                         Text("Settings you haven’t changed follow this channel’s last upload.")
                     }
                 }
@@ -46,24 +62,36 @@ struct FormPage: View {
                 }
             }
             if !video.posts.isEmpty { PostLinks(video: video) }
+            if let posted, video.posts.count > 1 {
+                Section {
+                    Picker("Video link", selection: picked(in: posted)) {
+                        ForEach(video.posts.reversed()) { Text($0.link.absoluteString).tag($0.id) }
+                    }
+                }
+            }
             FormFields(
-                video: video, values: values,
+                video: video, posted: posted, values: values,
                 change: { change in
+                    if isPosted { return posted?.change(change) ?? () }
                     do { try model.library.setForm(video.id, change) } catch { failure = error.localizedDescription }
                 }
             )
-            .disabled(posted != nil || upload?.isUnfinished == true)
+            .disabled(isLocked)
         }
         .formStyle(.grouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if posted == nil {
-                bar
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(.bar)
-            }
+            bar
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
         }
-        .navigationTitle(posted == nil ? "Post to YouTube" : "YouTube details")
+        .task(id: Shown(isPosted: isPosted, post: posted?.post?.id ?? video.posts.last?.id, status: channel?.status)) {
+            guard isPosted else { return }
+            let form = posted ?? PostedForm(video: video.id, editor: model.postEditor)
+            model.postedForm = form
+            if channel?.status == .connected { await form.read() }
+        }
+        .navigationTitle(isPosted ? "YouTube details" : "Post to YouTube")
         .navigationSubtitle(video.name)
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -76,11 +104,23 @@ struct FormPage: View {
     }
 
     private func values() -> FormValues {
-        posted?.values ?? (model.library.video(video.id) ?? video).formValues(on: channel)
+        if isPosted { return posted?.values ?? video.posts.last?.values ?? FormValues() }
+        return (model.library.video(video.id) ?? video).formValues(on: channel)
+    }
+
+    private func picked(in form: PostedForm) -> Binding<String> {
+        Binding(
+            get: { form.post?.id ?? "" }, set: { post in Task { if await model.mayLeave() { form.pick(post) } } })
     }
 
     @ViewBuilder private var bar: some View {
-        if let upload, upload.isUnfinished { UploadProgress(upload: upload) } else { postBar }
+        if isPosted {
+            SendBar(form: posted, channel: channel, isLocked: isLocked)
+        } else if let upload, upload.isUnfinished {
+            UploadProgress(upload: upload)
+        } else {
+            postBar
+        }
     }
 
     private var postBar: some View {
@@ -114,6 +154,59 @@ struct FormPage: View {
 
     private func post() {
         do { try model.line.upload(video.id, form: values()) } catch { notPosted = error.localizedDescription }
+    }
+}
+
+/// Sends what was changed of a posted video, and says why that is not possible or how it went.
+private struct SendBar: View {
+    let form: PostedForm?
+    let channel: Channel?
+    let isLocked: Bool
+
+    var body: some View {
+        let problems = form?.problems ?? []
+        HStack(spacing: 16) {
+            state(problems).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button("Send changes to YouTube") { form?.send() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isLocked || form?.isChanged != true || !problems.isEmpty)
+        }
+    }
+
+    @ViewBuilder private func state(_ problems: [FormProblem]) -> some View {
+        if channel?.status == .needsSignIn {
+            warning("Sign in again to “\(channel?.name ?? "")” to change this post on YouTube.")
+        } else if channel?.status != .connected {
+            warning("This channel was removed. Reconnect “\(channel?.name ?? "")” to change this post on YouTube.")
+        } else if form?.isSending == true {
+            Text("Sending changes to YouTube")
+        } else if let notRead = form?.notRead {
+            warning(notRead)
+        } else if form?.remote == nil {
+            if form?.post?.deleted == true, form?.isReading == false {
+                warning("This video is no longer on YouTube. You can post it again with a new link.")
+            } else {
+                Text("Getting the latest details from YouTube")
+            }
+        } else if let notSent = form?.notSent {
+            warning(notSent)
+        } else if !problems.isEmpty {
+            VStack(alignment: .leading, spacing: 3) { ForEach(problems, id: \.self) { Text($0.text) } }
+        } else if form?.wasSent == true {
+            Label("Changes sent to YouTube", systemImage: "checkmark.circle.fill")
+        } else if form?.isChanged != true {
+            Text("There are no changes to send.")
+        }
+    }
+
+    private func warning(_ text: String) -> some View {
+        Label {
+            Text(text).lineLimit(6).help(text)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
     }
 }
 

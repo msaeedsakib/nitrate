@@ -14,6 +14,8 @@ extension StandIn {
         public let file: Data
         /// The picture that was sent for it.
         public var thumbnail: Data?
+        /// Whether it was public before its last change.
+        var wasPublic = false
     }
 
     /// A video in a playlist. The same one can be in it more than once.
@@ -115,19 +117,6 @@ extension StandIn {
 
     // MARK: After an upload
 
-    /// How far YouTube is with a video. One it does not have is left out of the answer.
-    func video(_ request: Request, of channel: String?, _ behavior: Behavior) -> Response {
-        guard request.query["part"] == "processingDetails" else {
-            return .refusal(400, "unknownPart", "The stand-in does not know this part.")
-        }
-        let found = videos.filter { $0.id == request.query["id"] && $0.channel == channel }
-        let status = behavior.isProcessing ? "processing" : "succeeded"
-        return .json(200, [
-            "kind": "youtube#videoListResponse",
-            "items": found.map { ["id": $0.id, "processingDetails": ["processingStatus": status]] as [String: Any] },
-        ])
-    }
-
     /// While a video is being processed its picture is taken and lost, as can happen with a Short.
     func takeThumbnail(_ request: Request, of channel: String?, _ behavior: Behavior) -> Response {
         if let reason = behavior.refusesThumbnails { return .refusal(403, "forbidden", reason) }
@@ -162,6 +151,16 @@ extension StandIn {
         let entry = PlaylistEntry(playlist: playlist, video: video.id)
         state.withLock { $0.playlistEntries.append(entry) }
         return .json(200, ["kind": "youtube#playlistItem", "id": entry.id])
+    }
+
+    func removeFromPlaylist(_ request: Request, of channel: String?) -> Response {
+        state.withLock { state in
+            guard let index = state.playlistEntries.firstIndex(where: { $0.id == request.query["id"] }) else {
+                return .refusal(404, "playlistItemNotFound", "Playlist item not found.")
+            }
+            state.playlistEntries.remove(at: index)
+            return Response(status: 204)
+        }
     }
 
     private func has(_ playlist: String, _ channel: String?, _ behavior: Behavior) -> Bool {

@@ -12,6 +12,8 @@ struct FormFields: View {
     /// Why a text could not be written again.
     @Local private var notWritten: [WrittenField: String] = [:]
     let video: Video
+    /// Nothing while the video is not posted. Some fields are fixed once it is.
+    let posted: PostedForm?
     /// What the fields show at this moment.
     let values: () -> FormValues
     let change: (_ change: (inout Form) -> Void) -> Void
@@ -49,7 +51,7 @@ struct FormFields: View {
                 .tags, left: now.tagsLeft,
                 help: "YouTube counts the commas between tags and adds two characters for each tag that contains a space.")
         }
-        ThumbnailFields(video: video, thumbnail: now.thumbnail) { path in change { $0.thumbnail = path } }
+        ThumbnailFields(video: video, thumbnail: now.thumbnail, posted: posted) { path in change { $0.thumbnail = path } }
         Section {
             PlaylistsField(channel: video.owner.channel, chosen: now.playlists) { playlists in
                 change { $0.choose(playlists, of: video.owner.channel) }
@@ -63,16 +65,29 @@ struct FormFields: View {
                 Text("Visibility")
                 Text(now.visibility.help)
             }
-            if now.visibility == .public {
-                Picker("When", selection: isScheduled) {
+            if posted?.post?.everPublic == true {
+                LabeledContent {
+                    Text("Now")
+                } label: {
+                    Text("When")
+                    Text("You can’t schedule a video that’s already been public.")
+                }
+            } else if now.visibility == .public {
+                Picker(selection: isScheduled) {
                     Text("Now").tag(false)
                     Text("Schedule").tag(true)
+                } label: {
+                    Text("When")
+                    if posted?.goesPublicNow == true {
+                        Text("When you send your changes, this video will go public right away.")
+                    }
                 }
                 .pickerStyle(.segmented)
                 if let date = now.when.date {
                     DateFields(
                         date: Binding(
-                            get: { values().when.date ?? date }, set: { date in change { $0.when = .at(date) } }))
+                            get: { values().when.date ?? date }, set: { date in change { $0.when = .at(date) } }),
+                        isPosted: posted != nil)
                 }
             } else {
                 LabeledContent {
@@ -89,8 +104,13 @@ struct FormFields: View {
                 Text("No, it’s not made for kids").tag(false)
             }
             .pickerStyle(.radioGroup)
-            Toggle(
-                "Publish to Subscriptions feed and notify subscribers", isOn: field(\.tellSubscribers, \.tellSubscribers))
+            Toggle(isOn: field(\.tellSubscribers, \.tellSubscribers)) {
+                Text("Publish to Subscriptions feed and notify subscribers")
+                if posted != nil {
+                    Text("You can only choose whether to notify subscribers when you upload the video.")
+                }
+            }
+            .disabled(posted != nil)
         }
         Section {
             if showsMore {
@@ -229,6 +249,7 @@ private struct Left: View {
 
 private struct DateFields: View {
     @Binding var date: Date
+    let isPosted: Bool
 
     var body: some View {
         // A date that has passed since it was chosen stays as it is until another is picked.
@@ -240,11 +261,13 @@ private struct DateFields: View {
                 Text("Times are in \(zone).")
             }
         }
-        Text(
-            "Only you can see the video until it goes public. If the upload finishes after that time, it goes public as soon as it’s up."
-        )
-        .font(.callout)
-        .foregroundStyle(.secondary)
+        if !isPosted {
+            Text(
+                "Only you can see the video until it goes public. If the upload finishes after that time, it goes public as soon as it’s up."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
     }
 }
 

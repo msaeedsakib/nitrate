@@ -15,12 +15,18 @@ struct ThumbnailFields: View {
     let video: Video
     /// Its path in the video's folder.
     let thumbnail: String?
+    /// Once the video is posted, YouTube's picture shows until another is chosen, and there is no way back to none.
+    let posted: PostedForm?
     let set: (String?) -> Void
 
     var body: some View {
         Section {
             HStack(alignment: .top, spacing: 16) {
-                SmallPicture(file: thumbnail.map { video.folder.appending(path: $0) }, symbol: "photo", width: 176)
+                if let picture = posted?.picture, posted?.changes.thumbnail == nil {
+                    ListPicture(picture: NSImage(cgImage: picture, size: .zero), symbol: "photo", width: 176)
+                } else {
+                    SmallPicture(file: thumbnail.map { video.folder.appending(path: $0) }, symbol: "photo", width: 176)
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     Button("Choose a moment…") { chooser = .moment }.disabled(video.current == nil)
                     Button("Choose picture…") {
@@ -29,7 +35,8 @@ struct ThumbnailFields: View {
                     Button("Choose from the video’s folder…") { chooser = .folder }
                 }
                 Spacer(minLength: 0)
-                if thumbnail == nil {
+                if posted != nil {
+                } else if thumbnail == nil {
                     Text("Let YouTube choose").foregroundStyle(.secondary)
                 } else {
                     Button("Remove thumbnail", systemImage: "xmark") { set(nil) }
@@ -44,7 +51,12 @@ struct ThumbnailFields: View {
         } header: {
             Text("Thumbnail")
         } footer: {
-            Text("Nitrate copies the picture into the video’s folder.").font(.callout).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                if posted != nil { Text("You can replace a posted video’s thumbnail, but you can’t remove it.") }
+                Text("Nitrate copies the picture into the video’s folder.")
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
         .sheet(item: $chooser) { chooser in
             switch chooser {

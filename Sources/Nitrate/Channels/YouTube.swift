@@ -14,6 +14,10 @@ enum YouTubeProblem: LocalizedError {
     /// With YouTube's own reason, such as `quotaExceeded`, and its text.
     case refused(status: Int, reason: String, message: String)
 
+    static let videoGone = refused(
+        status: 404, reason: "videoNotFound",
+        message: "This video is no longer on YouTube. You can post it again with a new link.")
+
     /// A lost sign-in is told with the name of its channel, by those who know it.
     var errorDescription: String? {
         switch self {
@@ -208,7 +212,9 @@ final class YouTube: Sendable {
     }
 
     func picture(at address: URL) async throws -> Data {
-        let (data, response) = try await Self.perform(URLRequest(url: address))
+        // A new thumbnail has the address of the one before.
+        let request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData)
+        let (data, response) = try await Self.perform(request)
         return try Self.accepted(data, response)
     }
 

@@ -61,6 +61,13 @@ extension FormValues {
     }
 }
 
+extension Form {
+    /// What is wrong with a post once this is laid over its values. A date that was there before can have passed since.
+    func problems(over base: FormValues) -> [FormProblem] {
+        values(over: base).problems(now: .now).filter { $0 != .datePassed || when != nil }
+    }
+}
+
 extension Video {
     /// Playlists the channel no longer has are left out.
     func formValues(on channel: Channel?) -> FormValues {

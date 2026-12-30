@@ -50,7 +50,7 @@ private struct EditorCommands: View {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     let model = AppModel(places: .current)
     private lazy var window = AppWindow(
         name: "main", size: NSSize(width: 1160, height: 760), content: MainWindow(model: model))
@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
+        window.delegate = self
         window.edits = { [model] in model.editor?.session }
         model.showSettings = { [weak self] in self?.showSettings() }
         model.comeToFront = { [weak self] in
@@ -79,6 +80,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
         return true
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model.postedForm?.isChanged == true else { return true }
+        Task { if await model.mayLeave() { sender.close() } }
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.postedForm?.isChanged == true else { return .terminateNow }
+        Task { if await model.mayLeave() { sender.terminate(nil) } }
+        return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {

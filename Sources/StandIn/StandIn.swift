@@ -8,8 +8,9 @@ import Synchronization
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
 /// account without a channel, `denies`, `token-life=<seconds>`, `renames=<channel ID>:<name>`, `playlists=<count>` and
 /// `writes=<text>|<text>`, `refuses-uploads=<text>`, `cuts-upload-at=<bytes>`, `says-late=<seconds>`, `processing`,
-/// `refuses-thumbnails=<text>` and `loses-playlists=<ID>,<ID>`; what is left out is as at the start. `revokes=<channel ID>`
-/// ends the sign-ins of a channel once, and `forgets-uploads` the addresses of all uploads.
+/// `refuses-thumbnails=<text>`, `loses-playlists=<ID>,<ID>` and `refuses-changes=<text>`; what is left out is as at the start.
+/// `revokes=<channel ID>` ends the sign-ins of a channel once, `forgets-uploads` the addresses of all uploads,
+/// `deletes=<video ID>` deletes a video, and `sets=<video ID>:<field>:<text>` changes a field of its `snippet`.
 /// `GET /standin` lists what was sent, `GET /standin?videos` the IDs of the videos it has, and `GET /standin?video=<ID>` gives
 /// the file of one.
 public final class StandIn: Sendable {
@@ -58,6 +59,8 @@ public final class StandIn: Sendable {
         public var isProcessing = false
         /// Why YouTube takes no thumbnail.
         public var refusesThumbnails: String?
+        /// Why YouTube changes no video.
+        public var refusesChanges: String?
         /// The IDs of playlists that were deleted on YouTube.
         public var lostPlaylists: Set<String> = []
 
@@ -123,8 +126,8 @@ public final class StandIn: Sendable {
         if request.path == "/standin" { return control(request) }
         let behavior = state.withLock { state in
             var request = request
-            // The parts of a video would only fill the memory. They are in `videos`.
-            if request.method == "PUT" { request.body = Data() }
+            // The parts of a file would only fill the memory. They are in `videos`.
+            if request.method == "PUT", request.path.hasPrefix("/upload/") { request.body = Data() }
             state.requests.append(request)
             return state.behavior
         }
@@ -136,6 +139,7 @@ public final class StandIn: Sendable {
         case ("GET", "/auth"): return signInPage(request, behavior)
         case ("POST", "/token"): return token(request, behavior)
         case ("GET", "/pictures/\(name)"): return channelPicture(name, behavior)
+        case ("GET", "/thumbnails/\(name)"): return thumbnail(name)
         case (let method, let path) where path.hasPrefix("/youtube/") || path.hasPrefix("/upload/"):
             let answer = youtube(request, behavior)
             if method == "PUT" { try? await Task.sleep(for: behavior.saysLate) }
@@ -352,7 +356,12 @@ public final class StandIn: Sendable {
         behavior.isProcessing = request.query["processing"] != nil
         behavior.refusesThumbnails = request.query["refuses-thumbnails"]
         if let lost = request.query["loses-playlists"] { behavior.lostPlaylists = Set(lost.split(separator: ",").map(String.init)) }
+        behavior.refusesChanges = request.query["refuses-changes"]
         if request.query["forgets-uploads"] != nil { forgetUploads() }
+        if let video = request.query["deletes"] { delete(video) }
+        if let parts = request.query["sets"]?.split(separator: ":", maxSplits: 2).map(String.init), parts.count == 3 {
+            set(parts[1], in: "snippet", of: parts[0], to: parts[2])
+        }
         if let channel = request.query["revokes"] { revoke(channel) }
         self.behavior = behavior
         return Response(status: 200)

@@ -114,9 +114,11 @@ extension StandIn {
         case ("DELETE", "/upload/youtube/v3/videos"): return endUpload(request)
         case ("DELETE", "/youtube/v3/videos"): return deleteVideo(request, of: id)
         case ("GET", "/youtube/v3/videos"): return video(request, of: id, behavior)
+        case ("PUT", "/youtube/v3/videos"): return change(request, of: id, behavior)
         case ("POST", "/upload/youtube/v3/thumbnails/set"): return takeThumbnail(request, of: id, behavior)
         case ("GET", "/youtube/v3/playlistItems"): return playlistEntries(request, of: id, behavior)
         case ("POST", "/youtube/v3/playlistItems"): return addToPlaylist(request, of: id, behavior)
+        case ("DELETE", "/youtube/v3/playlistItems"): return removeFromPlaylist(request, of: id)
         case ("GET", "/youtube/v3/channels") where request.query["mine"] == "true":
             // An account without a channel gets an answer without `items`.
             guard let channel = behavior.channels.first(where: { $0.id == id }) else {
