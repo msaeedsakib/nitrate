@@ -239,6 +239,38 @@ final class HandOverTests {
             atPath: version.appending(path: "blocks.css").path, andPath: first.appending(path: "blocks.css").path))
     }
 
+    @Test func aValueWhoseControlIsGoneIsDropped() async throws {
+        func write(_ words: [String], in folder: URL) throws {
+            let controls = words.map { "{ name: '\($0)', type: 'text', value: '' }" }.joined(separator: ", ")
+            let page = """
+                <!doctype html>\(words.map { "<p id=\"\($0)\"></p>" }.joined())
+                <script>
+                window.scene = {
+                  controls: [\(controls)],
+                  set(name, value) { document.getElementById(name).textContent = value }
+                }
+                </script>
+                """
+            try Data(page.utf8).write(to: folder.appending(path: "words.html"))
+        }
+        let (id, first) = try makeWork()
+        try write(["headline", "footer"], in: first)
+        var contents = try Contents.read(first)
+        contents.scenes[1].page = "words.html"
+        try contents.write(to: first)
+        try await handOver(id, first)
+        let version = try #require(model.library.currentFolder(id))
+        contents = try Contents.read(version)
+        contents.scenes[1].values = ["headline": .text("Net"), "footer": .text("The end")]
+        try contents.write(to: version)
+
+        let folder = try model.library.startWork(id)
+        try write(["headline"], in: folder)
+        try await handOver(id, folder)
+        let changed = try Contents.read(#require(model.library.currentFolder(id)))
+        #expect(changed.scenes[1].values == ["headline": .text("Net")])
+    }
+
     @Test func aVideoMadeFromAnotherKeepsItsCutAndLogo() async throws {
         let (id, first) = try makeWork()
         try await handOver(id, first)
