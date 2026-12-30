@@ -26,6 +26,8 @@ final class AppModel {
     let media: MediaMaker
     let youtube: YouTube
     let channels: Channels
+    let online = Online()
+    let followUps: FollowUps
     var page = Page.allVideos {
         didSet { if page != oldValue { identityIsOpen = false } }
     }
@@ -54,8 +56,9 @@ final class AppModel {
         channels = Channels(places: places, youtube: youtube)
         styles = Styles(places: places, library: library, channels: channels)
         pictures = Pictures(places: places, library: library)
+        followUps = FollowUps(places: places, youtube: youtube, channels: channels, online: online)
         line = JobLine(
-            places: places, library: library, channels: channels,
+            places: places, library: library, channels: channels, online: online,
             steps: [.save: SaveStep(), .upload: UploadStep(youtube: youtube)])
         agentServer = AgentServer(port: places.port)
         models = Models(places: places)
@@ -78,6 +81,21 @@ final class AppModel {
         line.beforeCloning = { [weak self] id in
             if self?.editor?.video == id { try self?.editor?.session?.write() }
         }
+        line.abandoned = { [followUps] job in
+            guard let address = job.address, let size = job.size, let channel = job.channel else { return }
+            followUps.add([.endUpload(address: address, size: size)], for: nil, of: job.video, channel: channel)
+        }
+        channels.removing.append { [line, followUps] id in
+            await line.cancelUploads(to: id)
+            await followUps.finish(of: id, within: .seconds(10))
+        }
+    }
+
+    /// Goes on with everything that was not finished when the app ended.
+    func resume() {
+        line.resume()
+        media.resume()
+        followUps.resume()
     }
 
     /// Has the user connect a channel, or sign in again to one that is there.

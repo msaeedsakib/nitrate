@@ -30,6 +30,11 @@ struct LineInBar: View {
 
     private func sentence(for job: Job) -> String {
         let name = name(of: job)
+        switch job.waitsFor {
+        case .internet: return "“\(name)” is waiting for an internet connection"
+        case .signIn: return "“\(name)” is waiting for you to sign in to “\(model.channelName(of: job))”"
+        case nil: break
+        }
         return switch (job.type, job.state) {
         case (.save, .waiting): "“\(name)” is waiting to save"
         case (.save, _): "Saving “\(name)”"
@@ -42,7 +47,8 @@ struct LineInBar: View {
     private func link(to job: Job, @ViewBuilder label: () -> some View) -> some View {
         Button { model.page = .video(job.video) } label: {
             label()
-                .lineLimit(2)
+                // What it waits for stands at the end of a longer sentence.
+                .lineLimit(job.waitsFor == nil ? 2 : 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
@@ -76,11 +82,12 @@ struct VideoJobs: View {
     }
 
     private func unfinished(_ job: Job) -> some View {
-        HStack(spacing: 12) {
+        let title = model.title(of: job)
+        return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(job.title)
+                Text(title)
                 if job.state != .waiting {
-                    ProgressView(value: job.progress).controlSize(.small).accessibilityLabel(job.title)
+                    ProgressView(value: job.progress).controlSize(.small).accessibilityLabel(title)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,7 +100,7 @@ struct VideoJobs: View {
 
     private func failed(_ job: Job) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(job.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Label(model.title(of: job), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             Text(job.reason ?? "")
                 .foregroundStyle(.secondary)
                 .lineLimit(4)
@@ -123,10 +130,19 @@ struct VideoJobs: View {
     }
 }
 
-extension Job {
-    /// How far it is, beside its video.
-    var title: String {
-        switch (type, state) {
+extension AppModel {
+    fileprivate func channelName(of job: Job) -> String {
+        job.channel.map { channels.name(of: .channel($0)) } ?? ""
+    }
+
+    /// How far a job is, beside its video.
+    func title(of job: Job) -> String {
+        switch job.waitsFor {
+        case .internet: return "Waiting for an internet connection"
+        case .signIn: return "Waiting for you to sign in to “\(channelName(of: job))”"
+        case nil: break
+        }
+        return switch (job.type, job.state) {
         case (.save, .waiting): "Waiting to save"
         case (.save, .failed): "Couldn’t save the video"
         case (.save, _): "Saving"

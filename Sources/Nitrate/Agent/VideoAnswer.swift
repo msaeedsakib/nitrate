@@ -136,7 +136,12 @@ struct JobAnswer: Encodable {
         state = job.state
         progress = job.progress
         path = job.place?.path
-        reason = job.reason
+        reason =
+            switch job.waitsFor {
+            case .internet: "Waits for the internet, then goes on by itself."
+            case .signIn: "Waits until the user signs in to its channel again, then goes on by itself."
+            case nil: job.reason
+            }
     }
 }
 

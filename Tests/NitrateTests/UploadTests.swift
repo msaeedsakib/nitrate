@@ -20,6 +20,22 @@ private struct Keeping: JobStep {
     }
 }
 
+/// Writes down whose turn it is. Its saves make no file and last until the test opens it.
+@MainActor
+private final class Turns: JobStep {
+    let upload: UploadStep
+    var isOpen = false
+    private(set) var log: [String] = []
+
+    init(upload: UploadStep) { self.upload = upload }
+
+    func run(_ job: Job, line: JobLine) async throws {
+        log.append(job.place?.lastPathComponent ?? "upload")
+        if job.type == .upload { return try await upload.run(job, line: line) }
+        while !isOpen { try await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
 @MainActor @Suite(.serialized)
 final class UploadTests {
     private let home = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -53,8 +69,8 @@ final class UploadTests {
     }
 
     /// A made video of the channel. Every picture is noise, so that its file has several parts.
-    private func makeVideo() throws -> UUID {
-        let id = try library.create(NewVideo(name: "Steam", owner: kettle, kind: .short, shape: .vertical)).id
+    private func makeVideo(for owner: Owner? = nil) throws -> UUID {
+        let id = try library.create(NewVideo(name: "Steam", owner: owner ?? kettle, kind: .short, shape: .vertical)).id
         let version = try #require(library.video(id)).versionFolder(1)
         try VersionFolder.make(version)
         try Data(
@@ -243,6 +259,199 @@ final class UploadTests {
         let again = try #require(line.jobs.first)
         guard case .done = await line.outcome(of: again.id) else { throw Failed(outcome: .cancelled) }
         #expect(library.video(id)?.posts.map(\.values.title) == ["Why lids rattle"])
+    }
+
+    // MARK: Interruptions
+
+    /// One that tries again almost at once, in place of after 30 seconds.
+    private func quickOnline() -> Online {
+        let online = Online()
+        online.pause = .milliseconds(50)
+        return online
+    }
+
+    private func wait(until done: () -> Bool) async throws {
+        let limit = ContinuousClock.now + .seconds(30)
+        while !done() {
+            try #require(ContinuousClock.now < limit)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// The parts that were sent, as in `bytes 0-262143/900000`. A question has a star in place of the first two numbers.
+    private var ranges: [String] {
+        google.requests.filter { $0.method == "PUT" }.compactMap { $0.headers["content-range"] }
+    }
+
+    private var uploadsStarted: Int {
+        google.requests.count { $0.method == "POST" && $0.path.hasPrefix("/upload/") }
+    }
+
+    /// macOS says nothing about this break, since the Mac keeps its connection.
+    @Test func afterABreakAnUploadGoesOnWhereItStopped() async throws {
+        let sent = home.appending(path: "sent.mp4")
+        let step = Keeping(step: UploadStep(youtube: youtube, partSize: 256 << 10), place: sent)
+        let line = JobLine(
+            places: places, library: library, channels: channels, online: quickOnline(), steps: [.upload: step])
+        google.behavior.cutsUploadAt = 300_000
+        let job = try line.upload(makeVideo(), form: FormValues(title: "Why kettles sing"))
+        try await wait { line.jobs.first?.waitsFor == .internet }
+        google.behavior.breaksOff = false
+        guard case .done = await line.outcome(of: job.id) else { throw Failed(outcome: .cancelled) }
+
+        #expect(try google.videos.map(\.file) == [Data(contentsOf: sent)])
+        #expect(uploadsStarted == 1)
+        let starts = ranges.map { $0.prefix { $0 != "-" && $0 != "/" } }
+        #expect(starts.prefix(2) == ["bytes 0", "bytes 262144"])
+        // It may have asked more than once before the connection was back.
+        #expect(starts.dropFirst(2).drop { $0 == "bytes *" }.first == "bytes 300000")
+        #expect(starts.count { $0 == "bytes 0" } == 1)
+    }
+
+    @Test func anUploadYouTubeNoLongerKnowsStartsAgain() async throws {
+        let step = UploadStep(youtube: youtube, partSize: 256 << 10, pauses: [.milliseconds(10)])
+        let line = JobLine(
+            places: places, library: library, channels: channels, online: quickOnline(), steps: [.upload: step])
+        let id = try makeVideo()
+        google.behavior.cutsUploadAt = 300_000
+        let job = try line.upload(id, form: FormValues(title: "Why kettles sing"))
+        try await wait { line.jobs.first?.waitsFor == .internet }
+        google.forgetUploads()
+        google.behavior.breaksOff = false
+        guard case .done = await line.outcome(of: job.id) else { throw Failed(outcome: .cancelled) }
+        #expect(uploadsStarted == 2)
+        #expect(google.videos.map(\.id) == library.video(id)?.posts.map(\.id))
+        #expect(google.videos.count == 1)
+    }
+
+    /// The app ends in the middle of an upload, or right after the whole file has arrived.
+    @Test(arguments: [300_000, .max])
+    func anUploadGoesOnWhenTheAppOpensAgain(arrived: Int) async throws {
+        let step = UploadStep(youtube: youtube, partSize: 256 << 10)
+        let ended = JobLine(places: places, library: library, channels: channels, steps: [.upload: step])
+        let id = try makeVideo()
+        google.behavior.cutsUploadAt = arrived
+        let job = try ended.upload(id, form: FormValues(title: "Why kettles sing"))
+        try await wait { ended.jobs.first?.waitsFor == .internet }
+        // As an app leaves it that ends while it uploads.
+        ended.change(job.id) { ($0.state, $0.waitsFor) = (.uploading, nil) }
+        google.behavior.breaksOff = false
+        let before = ranges.count
+
+        let line = JobLine(places: places, library: library, channels: channels, steps: [.upload: step])
+        line.resume()
+        guard case .done = await line.outcome(of: job.id) else { throw Failed(outcome: .cancelled) }
+        #expect(uploadsStarted == 1)
+        #expect(ranges[before].hasPrefix("bytes */"))
+        #expect(arrived == .max ? ranges.count == before + 1 : ranges[before + 1].hasPrefix("bytes 300000-"))
+        #expect(google.videos.count == 1)
+        #expect(library.video(id)?.posts.map(\.id) == google.videos.map(\.id))
+        #expect(library.video(id)?.status == .posted)
+    }
+
+    @Test func anUploadThatWaitedForItsSignInGoesFirst() async throws {
+        let turns = Turns(upload: UploadStep(youtube: youtube))
+        let line = JobLine(
+            places: places, library: library, channels: channels, steps: [.upload: turns, .save: turns])
+        let id = try makeVideo()
+        google.revoke("UCmadeup-kettle")
+        try line.upload(id, form: FormValues(title: "Why kettles sing"))
+        for name in ["1.mp4", "2.mp4"] { try line.save(id, to: home.appending(path: name)) }
+        try await wait { turns.log.count == 2 }
+        #expect(turns.log == ["upload", "1.mp4"])
+        #expect(line.jobs.map(\.waitsFor) == [.signIn, nil, nil])
+
+        _ = try await channels.connect()
+        #expect(line.jobs.map(\.waitsFor) == [nil, nil, nil])
+        #expect(turns.log.count == 2)
+        turns.isOpen = true
+        try await wait { line.jobs.isEmpty }
+        #expect(turns.log == ["upload", "1.mp4", "upload", "2.mp4"])
+        #expect(library.video(id)?.posts.count == 1)
+    }
+
+    // MARK: Cancelling
+
+    @Test func aVideoThatArrivesDuringTheCancelIsDeletedOnYouTube() async throws {
+        let id = try makeVideo()
+        try library.setForm(id) { $0.title = "Why kettles sing" }
+        let before = library.video(id)
+        let model = AppModel(places: places)
+        google.behavior.saysLate = .seconds(5)
+        let job = try model.line.upload(id, form: form(of: id))
+        try await wait { google.videos.count == 1 }
+        google.behavior.saysLate = .zero
+        await model.line.cancel(job.id)
+        #expect(model.line.jobs.isEmpty)
+        try await wait { google.videos.isEmpty }
+        #expect(model.library.video(id) == before)
+        #expect(before?.status == .ready)
+    }
+
+    @Test(arguments: [false, true])
+    func aCancelWithoutInternetReachesYouTubeLater(theAppOpensAgain: Bool) async throws {
+        let id = try makeVideo()
+        var model = AppModel(places: places)
+        model.online.pause = .milliseconds(50)
+        google.behavior.cutsUploadAt = .max
+        let job = try model.line.upload(id, form: FormValues(title: "Why kettles sing"))
+        try await wait { model.line.jobs.first?.waitsFor == .internet }
+        await model.line.cancel(job.id)
+        #expect(model.line.jobs.isEmpty)
+        let before = google.requests.count
+        try await wait { google.requests.count > before }
+        #expect(google.videos.count == 1)
+
+        if theAppOpensAgain {
+            model.online.tryAgain = []
+            model = AppModel(places: places)
+            google.behavior.breaksOff = false
+            model.resume()
+        } else {
+            google.behavior.breaksOff = false
+        }
+        try await wait { google.videos.isEmpty }
+        #expect(model.library.video(id)?.status == .ready)
+    }
+
+    @Test func aCancelledSecondUploadLeavesTheVideoPosted() async throws {
+        let id = try makeVideo()
+        let model = AppModel(places: places)
+        model.online.pause = .milliseconds(50)
+        let first = try model.line.upload(id, form: FormValues(title: "Why kettles sing"))
+        guard case .done = await model.line.outcome(of: first.id) else { throw Failed(outcome: .cancelled) }
+        let posted = model.library.video(id)
+
+        google.behavior.cutsUploadAt = .max
+        let second = try model.line.upload(id, form: FormValues(title: "Why lids rattle"))
+        try await wait { model.line.jobs.first?.waitsFor == .internet }
+        #expect(google.videos.count == 2)
+        await model.line.cancel(second.id)
+        google.behavior.breaksOff = false
+        try await wait { google.videos.count == 1 }
+        #expect(model.library.video(id) == posted)
+        #expect(posted?.status == .posted)
+        #expect(posted?.posts.map(\.id) == google.videos.map(\.id))
+    }
+
+    @Test func removingAChannelCancelsItsUploads() async throws {
+        google.behavior.picks = "UCmadeup-tram"
+        _ = try await channels.connect()
+        let (first, second) = (try makeVideo(), try makeVideo())
+        let other = try makeVideo(for: .channel("UCmadeup-tram"))
+        let model = AppModel(places: places)
+        google.behavior.saysLate = .seconds(5)
+        for id in [first, second, other] { try model.line.upload(id, form: FormValues(title: "Why kettles sing")) }
+        try await wait { google.videos.count == 1 }
+        google.behavior.saysLate = .zero
+
+        try await model.channels.remove("UCmadeup-kettle")
+        #expect(!google.videos.contains { $0.channel == "UCmadeup-kettle" })
+        #expect(!model.line.jobs.contains { $0.video != other })
+        #expect(try places.keychain.read("youtube-UCmadeup-kettle") == nil)
+        #expect(model.library.video(first)?.status == .ready)
+        try await wait { model.line.jobs.isEmpty }
+        #expect(google.videos.map(\.channel) == ["UCmadeup-tram"])
     }
 
     private struct Failed: Error {

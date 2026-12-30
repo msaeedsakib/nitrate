@@ -70,8 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         window.makeKeyAndOrderFront(nil)
         model.line.added = Outside.askToNotify
         model.line.ended = { [model] job, outcome in Notices.post(job, outcome: outcome, model: model) }
-        model.line.resume()
-        model.media.resume()
+        model.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
         Task { await model.models.load() }
         Task { await model.channels.readAgain() }
@@ -93,8 +92,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     ) async {
         guard let page = Outside.page(of: response.notification.request.content) else { return }
         await MainActor.run {
-            // The video can have been deleted since.
-            if case .video(let id) = page, model.library.video(id) == nil { show(.allVideos) } else { show(page) }
+            // The video can have been deleted since, or be for "Other", which has no form.
+            switch page {
+            case .video(let id) where model.library.video(id) == nil: show(.allVideos)
+            case .form(let id) where model.library.video(id)?.owner.channel == nil:
+                show(model.library.video(id) == nil ? .allVideos : .video(id))
+            default: show(page)
+            }
             NSApp.activate()
         }
     }

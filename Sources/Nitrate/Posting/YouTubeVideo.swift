@@ -63,9 +63,9 @@ extension YouTube {
     ) async throws -> Arrived {
         var request = URLRequest(url: upload)
         request.httpMethod = "PUT"
-        // The time runs on while a part is being sent, and the 60 seconds there are otherwise are too short for 8 MB on a slow
-        // connection.
-        request.timeoutInterval = 600
+        // The time runs on while a part is being sent, and 8 MB take long on a slow connection. A question is answered at once,
+        // and holds up the other jobs when the internet is gone.
+        request.timeoutInterval = part.isEmpty ? 20 : 600
         request.setValue("video/mp4", forHTTPHeaderField: "Content-Type")
         let range = part.isEmpty ? "*" : "\(start)-\(start + Int64(part.count) - 1)"
         request.setValue("bytes \(range)/\(size)", forHTTPHeaderField: "Content-Range")
@@ -78,5 +78,25 @@ extension YouTube {
         }
         struct Video: Decodable { let id: String }
         return .whole(try Self.read(Video.self, in: Self.accepted(data, response)).id)
+    }
+
+    /// Leaves nothing of an upload on YouTube. When it has arrived whole it is a video already, which is deleted.
+    func endUpload(at upload: URL, size: Int64, for channel: String) async throws {
+        do {
+            switch try await send(Data(), from: 0, of: size, to: upload, for: channel) {
+            case .part: try await delete(upload, for: channel)
+            case .whole(let id):
+                let videos = address.appending(path: "youtube/v3/videos")
+                try await delete(videos.appending(queryItems: [URLQueryItem(name: "id", value: id)]), for: channel)
+            }
+        } catch let problem as YouTubeProblem where problem.isGone {}
+    }
+
+    private func delete(_ url: URL, for channel: String) async throws {
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        let (data, response) = try await answer(request, for: channel)
+        // Google's answer for an upload that was ended.
+        if response.statusCode != 499 { _ = try Self.accepted(data, response) }
     }
 }

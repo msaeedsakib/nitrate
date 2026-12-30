@@ -81,7 +81,9 @@ private struct Connection {
         } catch is Unreadable {
             try? await send(Response(status: 400))
         } catch {
-            // After a normal end the other side would take half an answer for a whole one.
+            // After a normal end the other side would take half an answer for a whole one. When what was sent is still on its
+            // way, macOS can lose the break, and the other side waits for ever.
+            try? await Task.sleep(for: .milliseconds(20))
             connection.forceCancel()
         }
     }

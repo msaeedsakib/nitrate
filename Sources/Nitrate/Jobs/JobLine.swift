@@ -13,14 +13,19 @@ final class JobLine {
     @ObservationIgnored var added: () -> Void = {}
     /// Called when a job is done, has failed or is taken off.
     @ObservationIgnored var ended: (Job, JobOutcome) -> Void = { _, _ in }
+    /// Called with an upload that ends without a post, when YouTube has something of it.
+    @ObservationIgnored var abandoned: (Job) -> Void = { _ in }
 
     @ObservationIgnored private var waiting: [UUID: [CheckedContinuation<JobOutcome, Never>]] = [:]
     @ObservationIgnored private var current: (id: UUID, task: Task<Void, Never>)?
+    /// Whether an upload found no internet since the uploads were last tried.
+    @ObservationIgnored private var noInternet = false
     /// Keeps the Mac from going to sleep by itself.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private let places: Places
     @ObservationIgnored let library: Library
     @ObservationIgnored let channels: Channels
+    @ObservationIgnored private let online: Online
     @ObservationIgnored private let steps: [JobType: any JobStep]
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let clones: URL
@@ -30,16 +35,23 @@ final class JobLine {
     }
 
     init(
-        places: Places, library: Library, channels: Channels, steps: [JobType: any JobStep] = [.save: SaveStep()]
+        places: Places, library: Library, channels: Channels, online: Online = Online(),
+        steps: [JobType: any JobStep] = [.save: SaveStep()]
     ) {
         self.places = places
         self.library = library
         self.channels = channels
+        self.online = online
         self.steps = steps
         file = places.support.appending(path: "jobs.json")
         clones = places.support.appending(path: "jobs", directoryHint: .isDirectory)
         jobs = (try? JSONFile.read(Stored.self, from: file))?.jobs ?? []
         library.isUploading = { [weak self] id in self?.running(for: id).contains { $0.type == .upload } ?? false }
+        online.tryAgain.append { [weak self] in
+            self?.noInternet = false
+            self?.runNext()
+        }
+        channels.statusChanged.append { [weak self] in self?.runNext() }
     }
 
     // MARK: What is in the line
@@ -146,10 +158,15 @@ final class JobLine {
         for job in jobs.reversed() where job.video == video { await cancel(job.id) }
     }
 
-    /// Goes on with the jobs that were not finished when the app ended. One that was being made starts anew. Those of a video
-    /// that went away meanwhile are taken off.
+    /// Takes off all uploads to a channel, the failed ones too.
+    func cancelUploads(to channel: String) async {
+        for job in jobs.reversed() where job.channel == channel { await cancel(job.id) }
+    }
+
+    /// Goes on with the jobs that were not finished when the app ended. A file that was being made is made anew, and an upload
+    /// goes on where it was. Those of a video that went away meanwhile are taken off.
     func resume() {
-        for job in jobs where job.state == .making && job.id != current?.id {
+        for job in jobs where [.making, .uploading].contains(job.state) && job.id != current?.id {
             if let place = job.place { VideoFile.removeTemporary(job.id, beside: place) }
             change(job.id) { ($0.state, $0.progress) = (.waiting, 0) }
         }
@@ -210,8 +227,14 @@ final class JobLine {
     /// A job that failed stays in the line with its reason, any other is taken off.
     private func end(_ id: UUID, _ outcome: JobOutcome) {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
+        if job.address != nil {
+            switch outcome {
+            case .done: break
+            case .failed, .cancelled: abandoned(job)
+            }
+        }
         if case .failed(let reason) = outcome {
-            change(id) { ($0.state, $0.reason) = (.failed, reason) }
+            change(id) { ($0.state, $0.reason, $0.address) = (.failed, reason, nil) }
         } else {
             jobs.removeAll { $0.id == id }
             try? write()
@@ -232,9 +255,14 @@ final class JobLine {
 
     // MARK: Running
 
+    /// Starts the first job in the line that waits for nothing but its turn. An upload that was interrupted kept its place, so
+    /// it comes before those that were added later.
     private func runNext() {
+        for job in jobs where job.state == .waiting && job.waitsFor != hindrance(of: job) {
+            change(job.id) { $0.waitsFor = hindrance(of: job) }
+        }
         guard current == nil else { return }
-        guard let job = jobs.first(where: { $0.state == .waiting }), let step = steps[job.type] else {
+        guard let job = jobs.first(where: { $0.state == .waiting && $0.waitsFor == nil }), let step = steps[job.type] else {
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
             return activity = nil
         }
@@ -247,11 +275,30 @@ final class JobLine {
                 try await step.run(job, line: self)
                 end(job.id, .done(jobs.first { $0.id == job.id } ?? job))
             } catch {
-                end(job.id, Task.isCancelled ? .cancelled : .failed(Self.reason(error)))
+                switch error {
+                case _ where Task.isCancelled: end(job.id, .cancelled)
+                case YouTubeProblem.signInLost: putBack(job.id)
+                case YouTubeProblem.offline:
+                    noInternet = true
+                    online.tryLater()
+                    putBack(job.id)
+                default: end(job.id, .failed(Self.reason(error)))
+                }
             }
             current = nil
             runNext()
         })
+    }
+
+    /// Lets the other jobs go first until an upload can go on. It keeps its file and what YouTube has of it.
+    private func putBack(_ id: UUID) {
+        change(id) { ($0.state, $0.progress) = (.waiting, 0) }
+    }
+
+    private func hindrance(of job: Job) -> WaitReason? {
+        guard let channel = job.channel else { return nil }
+        if channels.channel(channel)?.status != .connected { return .signIn }
+        return noInternet ? .internet : nil
     }
 
     static func reason(_ error: any Error) -> String {

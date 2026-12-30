@@ -88,7 +88,7 @@ struct FormPage: View {
         return HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 if let upload {
-                    Label(upload.title, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Label(model.title(of: upload), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Text(upload.reason ?? "").lineLimit(4).help(upload.reason ?? "")
                 }
                 if !problems.isEmpty {
@@ -123,16 +123,17 @@ private struct UploadProgress: View {
     let upload: Job
 
     var body: some View {
+        let title = model.title(of: upload)
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(upload.title)
+                    Text(title)
                     Spacer()
                     if upload.state != .waiting {
                         Text("\(Int((upload.progress * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                if upload.state != .waiting { ProgressView(value: upload.progress).accessibilityLabel(upload.title) }
+                if upload.state != .waiting { ProgressView(value: upload.progress).accessibilityLabel(title) }
                 Text(
                     "Cancel the upload to change these details. You can keep editing the video, but those edits won’t be in this upload."
                 )

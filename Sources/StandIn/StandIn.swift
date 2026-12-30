@@ -7,8 +7,10 @@ import Synchronization
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
 /// account without a channel, `denies`, `token-life=<seconds>`, `renames=<channel ID>:<name>`, `playlists=<count>` and
-/// `writes=<text>|<text>` and `refuses-uploads=<text>`; what is left out is as at the start. `revokes=<channel ID>` ends the
-/// sign-ins of a channel once. `GET /standin` lists what was sent, and `GET /standin?video=<ID>` gives the file of a video.
+/// `writes=<text>|<text>`, `refuses-uploads=<text>`, `cuts-upload-at=<bytes>` and `says-late=<seconds>`; what is left out is
+/// as at the start. `revokes=<channel ID>` ends the sign-ins of a channel once, and `forgets-uploads` the addresses of all uploads.
+/// `GET /standin` lists what was sent, `GET /standin?videos` the IDs of the videos it has, and `GET /standin?video=<ID>` gives
+/// the file of one.
 public final class StandIn: Sendable {
     public struct Behavior: Sendable {
         /// Keys that are not accepted.
@@ -46,6 +48,11 @@ public final class StandIn: Sendable {
         public var writes: [String] = []
         /// Why YouTube takes no video.
         public var refusesUploads: String?
+        /// So many bytes of a file arrive, or all when it is smaller. Then the connection breaks off without an answer, and
+        /// every one after it, until `breaksOff` is set back.
+        public var cutsUploadAt: Int?
+        /// How long after it has taken a part of a file it says so.
+        public var saysLate = Duration.zero
 
         public init() {}
     }
@@ -75,6 +82,8 @@ public final class StandIn: Sendable {
         var signIns = SignIns()
         var uploads: [String: Upload] = [:]
         var videos: [Video] = []
+        /// How many videos there were, with those that were deleted.
+        var made = 0
     }
 
     let state = Mutex(State())
@@ -111,19 +120,17 @@ public final class StandIn: Sendable {
             return state.behavior
         }
         try? await Task.sleep(for: behavior.delay)
-        if behavior.breaksOff {
-            return Response(status: 200, body: .parts(AsyncThrowingStream { parts in
-                parts.yield(Data("{".utf8))
-                parts.finish(throwing: CancellationError())
-            }))
-        }
+        if behavior.breaksOff { return .brokenOff }
         if let (status, reason) = behavior.failure { return .error(status, reason) }
         let name = request.path.split(separator: "/").last.map(String.init) ?? ""
         switch (request.method, request.path) {
         case ("GET", "/auth"): return signInPage(request, behavior)
         case ("POST", "/token"): return token(request, behavior)
         case ("GET", "/pictures/\(name)"): return channelPicture(name, behavior)
-        case (_, let path) where path.hasPrefix("/youtube/") || path.hasPrefix("/upload/"): return youtube(request, behavior)
+        case (let method, let path) where path.hasPrefix("/youtube/") || path.hasPrefix("/upload/"):
+            let answer = youtube(request, behavior)
+            if method == "PUT" { try? await Task.sleep(for: behavior.saysLate) }
+            return answer
         default: break
         }
         guard let key = request.headers["x-goog-api-key"], !behavior.refuses.contains(key) else {
@@ -296,6 +303,7 @@ public final class StandIn: Sendable {
 
     private func control(_ request: Request) -> Response {
         if request.method == "GET" {
+            if request.query["videos"] != nil { return .json(200, videos.map(\.id)) }
             if let id = request.query["video"] {
                 guard let video = videos.first(where: { $0.id == id }) else { return Response(status: 404) }
                 return Response(status: 200, headers: ["Content-Type": "video/mp4"], body: .whole(video.file))
@@ -330,6 +338,9 @@ public final class StandIn: Sendable {
         if let count = request.query["playlists"].flatMap({ Int($0) }) { behavior.playlists = count }
         if let texts = request.query["writes"] { behavior.writes = texts.split(separator: "|").map(String.init) }
         behavior.refusesUploads = request.query["refuses-uploads"]
+        behavior.cutsUploadAt = request.query["cuts-upload-at"].flatMap { Int($0) }
+        behavior.saysLate = .seconds(request.query["says-late"].flatMap { Double($0) } ?? 0)
+        if request.query["forgets-uploads"] != nil { forgetUploads() }
         if let channel = request.query["revokes"] { revoke(channel) }
         self.behavior = behavior
         return Response(status: 200)
@@ -337,6 +348,14 @@ public final class StandIn: Sendable {
 }
 
 extension Response {
+    /// The connection breaks off in the middle of the answer.
+    static var brokenOff: Response {
+        Response(status: 200, body: .parts(AsyncThrowingStream { parts in
+            parts.yield(Data("{".utf8))
+            parts.finish(throwing: CancellationError())
+        }))
+    }
+
     static func json(_ status: Int, _ value: Any) -> Response {
         let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
         return Response(status: status, headers: ["Content-Type": "application/json"], body: .whole(data))

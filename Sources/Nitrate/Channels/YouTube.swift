@@ -22,6 +22,16 @@ enum YouTubeProblem: LocalizedError {
         case .refused(_, _, let message): message
         }
     }
+
+    /// What was asked for is not there, or no longer.
+    var isGone: Bool {
+        if case .refused(let status, _, _) = self { status == 404 || status == 410 } else { false }
+    }
+
+    /// The same can work a little later.
+    var isGooglesFault: Bool {
+        if case .refused(let status, _, _) = self { status >= 500 } else { false }
+    }
 }
 
 /// What YouTube says about a channel.
@@ -46,6 +56,10 @@ final class YouTube: Sendable {
 
     // The shared session would write its requests to disk, and the tokens with them.
     private static let session = URLSession(configuration: .ephemeral)
+    /// There was no connection, or it broke.
+    private static let offline: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .timedOut,
+    ]
     let address: URL
     let signInPage: URL
     private let tokenAddress: URL
@@ -300,7 +314,8 @@ final class YouTube: Sendable {
             return (data, response as! HTTPURLResponse)
         } catch {
             try Task.checkCancellation()
-            throw YouTubeProblem.offline
+            if let error = error as? URLError, offline.contains(error.code) { throw YouTubeProblem.offline }
+            throw error
         }
     }
 }
