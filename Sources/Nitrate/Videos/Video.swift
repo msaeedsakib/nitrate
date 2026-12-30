@@ -5,10 +5,16 @@ enum Owner: Hashable, Codable, Sendable {
     case other
     /// The channel's ID on YouTube.
     case channel(String)
+
+    var channel: String? {
+        if case .channel(let id) = self { id } else { nil }
+    }
 }
 
 enum Kind: String, Codable, Sendable {
     case short, normal
+
+    var shape: Shape { self == .short ? .vertical : .horizontal }
 }
 
 enum Shape: String, Codable, Sendable {
@@ -16,6 +22,8 @@ enum Shape: String, Codable, Sendable {
 
     var width: Int { self == .vertical ? 1080 : 1920 }
     var height: Int { self == .vertical ? 1920 : 1080 }
+    /// What a video of this shape becomes on a channel.
+    var kind: Kind { self == .vertical ? .short : .normal }
 }
 
 enum Status: String, Codable, CaseIterable, Sendable {
@@ -70,6 +78,7 @@ struct Video: Hashable, Identifiable, Sendable {
     var id = UUID()
     var name: String
     var owner: Owner
+    /// Only a channel video has one, and its shape comes from it.
     var kind: Kind?
     var shape: Shape
     var request: String

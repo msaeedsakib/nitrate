@@ -140,10 +140,12 @@ final class HandOverTests {
         return (id, folder)
     }
 
-    private func handOver(_ id: UUID, _ folder: URL) async throws {
+    @discardableResult
+    private func handOver(_ id: UUID, _ folder: URL) async throws -> String {
         let tool = try #require(AgentTools.all(model).first { $0.name == "hand_over" })
-        _ = try await tool.run(
+        let answer = try await tool.run(
             Arguments(values: ["video": .string(id.uuidString), "folder": .string(folder.path)]), ToolProgress())
+        return if case .text(let text) = answer { text } else { "" }
     }
 
     @Test func aGoodHandOverMakesTheFirstVersion() async throws {
@@ -167,6 +169,21 @@ final class HandOverTests {
         #expect(contents == handedOver)
         #expect(FileManager.default.contentsEqual(
             atPath: version.appending(path: "count.html").path, andPath: folder.appending(path: "count.html").path))
+    }
+
+    @Test(arguments: [0, 1])
+    func aShortLongerThanThreeMinutesIsTakenInWithAWord(extraFrames: Int) async throws {
+        let (id, folder) = try makeWork()
+        try model.library.move(id, to: .channel("UCmadeup-kettle"))
+        var contents = try Contents.read(folder)
+        contents.fps = 60
+        contents.scenes[0].length = 90
+        contents.scenes[1].length = 90 + Double(extraFrames) / 60
+        try contents.write(to: folder)
+
+        let answer = try await handOver(id, folder)
+        #expect(answer.contains("YouTube will treat it as a normal video") == (extraFrames == 1))
+        #expect(model.library.video(id)?.status == .ready)
     }
 
     @Test func aBrokenHandOverChangesNothing() async throws {

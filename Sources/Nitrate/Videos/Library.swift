@@ -18,13 +18,21 @@ final class Library {
     @ObservationIgnored var beforeTakingIn: [(UUID) -> Void] = []
     /// Called after another version became the current one.
     @ObservationIgnored var takenIn: [(UUID) -> Void] = []
+    /// Called after a video got another owner.
+    @ObservationIgnored var moved: [(UUID) -> Void] = []
 
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let trash: URL?
     @ObservationIgnored private var watch: FolderWatch?
 
-    enum Problem: Error {
+    enum Problem: LocalizedError, Equatable {
         case noName, noSuchVideo, fixedKindOrShape
+        /// With the reason from `canMove`.
+        case cannotMove(String)
+
+        var errorDescription: String? {
+            if case .cannotMove(let reason) = self { reason } else { nil }
+        }
     }
 
     init(places: Places) {
@@ -49,8 +57,8 @@ final class Library {
         let name = new.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw Problem.noName }
         let video = Video(
-            name: name, owner: new.owner, kind: new.kind, shape: new.shape, request: new.request, style: new.style,
-            folder: freeFolder(for: name))
+            name: name, owner: new.owner, kind: new.kind, shape: new.kind?.shape ?? new.shape, request: new.request,
+            style: new.style, folder: freeFolder(for: name))
         let disk = FileManager.default
         try disk.createDirectory(at: root, withIntermediateDirectories: true)
         try disk.createDirectory(at: video.folder, withIntermediateDirectories: false)
@@ -68,7 +76,8 @@ final class Library {
     }
 
     /// Changes a video and writes it to disk at once. When that fails, everything stays as it was. An empty name is not
-    /// taken. While there is a version the shape is fixed, and the kind changes only together with the owner.
+    /// taken, and a kind brings its shape. While there is a version the shape is fixed, and the kind changes only together with
+    /// the owner, which `move` changes.
     func update(_ id: UUID, _ change: (inout Video) throws -> Void) throws {
         guard let index = videos.firstIndex(where: { $0.id == id }) else { throw Problem.noSuchVideo }
         let old = videos[index]
@@ -76,12 +85,35 @@ final class Library {
         try change(&video)
         video.name = video.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if video.name.isEmpty { video.name = old.name }
+        if let kind = video.kind { video.shape = kind.shape }
         if old.current != nil, video.shape != old.shape || (video.kind != old.kind && video.owner == old.owner) {
             throw Problem.fixedKindOrShape
         }
         guard video != old else { return }
         try write(video)
         videos[index] = video
+    }
+
+    /// Changes who a video is for, together with other fields. From "Other" to a channel it gets the kind that fits its shape,
+    /// and a Saved one becomes Ready. In "Other" it has no kind and keeps its shape.
+    func move(_ id: UUID, to owner: Owner, also change: (inout Video) throws -> Void = { _ in }) throws {
+        guard let old = video(id) else { throw Problem.noSuchVideo }
+        let moves = old.owner != owner
+        if moves, let reason = canMove(old) { throw Problem.cannotMove(reason) }
+        try update(id) {
+            if moves {
+                $0.owner = owner
+                $0.kind = owner == .other ? nil : $0.kind ?? $0.shape.kind
+                if owner != .other, $0.status == .saved { $0.status = .ready }
+            }
+            try change(&$0)
+        }
+        if moves { moved.forEach { $0(id) } }
+    }
+
+    /// Why a video has to stay with its owner, or nothing when it can be moved.
+    func canMove(_ video: Video) -> String? {
+        video.status == .posted ? "You can’t move a video once it’s been posted." : nil
     }
 
     func delete(_ id: UUID) async throws {

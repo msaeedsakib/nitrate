@@ -84,6 +84,11 @@ final class Channels {
         list.first { $0.id == id }
     }
 
+    func name(of owner: Owner) -> String {
+        guard let id = owner.channel else { return "Other" }
+        return channel(id)?.name ?? id
+    }
+
     func update(_ id: String, _ change: (inout Channel) -> Void) throws {
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
         var list = list
@@ -134,6 +139,10 @@ final class Channels {
     }
 
     // MARK: Identities
+
+    func identity(of owner: Owner) -> Identity? {
+        owner.channel.flatMap(channel)?.identity
+    }
 
     /// Pictures given by their full path are copied into the app's data. No copy is ever deleted, since an agent may still
     /// be looking at it.

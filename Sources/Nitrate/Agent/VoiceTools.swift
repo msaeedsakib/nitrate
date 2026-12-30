@@ -47,26 +47,52 @@ extension AgentTools {
             name: "make_voice_over",
             description: """
                 Has Google AI Studio speak a text, saves it as a WAV file in the video's media and gives its path. \
-                get_word_times then gives the time of every word.
+                get_word_times then gives the time of every word. A video for a channel whose identity says "no voice" gets no \
+                voice-over, unless the user asked for one.
                 """,
             input: input(
                 [
                     "video": video, "name": mediaName,
                     "text": ["type": "string", "description": "What is spoken, and nothing else."],
-                    "voice": ["type": "string", "description": "The ID of a voice from list_voices."],
+                    "voice": [
+                        "type": "string",
+                        "description": """
+                            The ID of a voice from list_voices. Without it the voice of the channel's identity is used, if it has \
+                            one.
+                            """,
+                    ],
                     "language": [
                         "type": "string",
-                        "description": "The code of the language, such as en-US. Without it Google goes by the text.",
+                        "description": """
+                            The code of the language, such as en-US. Without it the language of the channel's identity is used, \
+                            and without one of those Google goes by the text.
+                            """,
                     ],
                     "mood": ["type": "string", "description": "How the text is spoken, such as \"curious and quick\"."],
+                    "user_asked": ["type": "boolean", "description": "The user asked for a voice-over in this video."],
                 ], required: ["video", "name", "text"])
         ) { arguments, progress in
+            let video = try arguments.video(model.library)
+            let identity = model.channels.identity(of: video.owner)
+            var voice: String? = try arguments.optional("voice")
+            var language: String? = try arguments.optional("language")
+            switch identity?.voice {
+            case .noVoice:
+                guard try arguments.optional("user_asked") == true else {
+                    throw ToolProblem(
+                        message: "The channel's identity says \"no voice\". Nothing was made. If the user asked for a voice-over "
+                            + "in this video, set `user_asked` to true and give a `voice`.")
+                }
+            case .voice(let id, _): if voice?.isBlank != false { voice = id }
+            case nil: break
+            }
+            if language?.isBlank != false { language = identity?.language }
+
             let google = try await ready(.voiceOver, model)
             progress.report(0, "Google is making the voice-over")
             let voiceOver = try await VoiceOver.make(
-                video: try arguments.video(model.library), name: try arguments.mediaName(), text: try arguments.required("text"),
-                voice: try arguments.optional("voice"), language: try arguments.optional("language"),
-                mood: try arguments.optional("mood"), with: google, by: model.media)
+                video: video, name: try arguments.mediaName(), text: try arguments.required("text"), voice: voice,
+                language: language, mood: try arguments.optional("mood"), with: google, by: model.media)
             return .json(Made(path: voiceOver.path))
         }
     }
