@@ -161,6 +161,12 @@ enum Hidden {
             }
             openMenu = nil
             if let submenu = menu.items[item].submenu { opened(submenu) } else { menu.performActionForItem(at: item) }
+        // An item of the app's own menus, which has no key of its own.
+        case "command":
+            let menus = NSApp.mainMenu?.items.compactMap(\.submenu) ?? []
+            menus.forEach { $0.update() }
+            guard let menu = menus.first(where: { $0.indexOfItem(withTitle: rest) >= 0 }) else { return "error: no such item" }
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: rest))
         case "appearance":
             NSApp.appearance = NSAppearance(named: rest == "dark" ? .darkAqua : .aqua)
         // Picks a colour, red, green and blue from 0 to 255, in the colour window, which a click on a colour has to open first.

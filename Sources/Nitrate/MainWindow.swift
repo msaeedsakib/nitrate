@@ -18,9 +18,14 @@ struct MainWindow: View {
             model.signedIn ?? "",
             isPresented: Binding(get: { model.signedIn != nil }, set: { if !$0 { model.signedIn = nil } })
         ) {}
-        .alert("Discard unsent changes?", isPresented: Binding(get: { model.asksToLeave }, set: { _ in })) {
-            Button("Discard changes", role: .destructive) { model.leave(true) }
-            Button("Keep editing", role: .cancel) { model.leave(false) }
+        .alert(
+            model.leavesToUpdate ? "Discard unsent changes and update Nitrate?" : "Discard unsent changes?",
+            isPresented: Binding(get: { model.asksToLeave }, set: { _ in })
+        ) {
+            Button(model.leavesToUpdate ? "Discard changes and update" : "Discard changes", role: .destructive) {
+                model.leave(true)
+            }
+            Button(model.leavesToUpdate ? "Cancel update" : "Keep editing", role: .cancel) { model.leave(false) }
         } message: {
             let name = (model.postedForm?.video).flatMap(model.library.video)?.name ?? ""
             Text("You’ll lose the changes you haven’t sent to YouTube for “\(name)”.")
