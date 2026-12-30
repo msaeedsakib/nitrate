@@ -49,8 +49,6 @@ struct TopFrame: View {
                         .gesture(drag(thing) { mouse, old, new in
                             let centre = CGPoint(x: old.x * scale, y: old.y * scale)
                             let factor = mouse.location.distance(to: centre) / mouse.startLocation.distance(to: centre)
-                            // From where it was, since it can have been held inside while it was smaller.
-                            (new.x, new.y) = (old.x, old.y)
                             new.measure = (old.measure * factor).rounded()
                         })
                         .offset(x: place.x - 8, y: place.y - 8)

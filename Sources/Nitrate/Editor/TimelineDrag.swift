@@ -41,9 +41,12 @@ struct TimelineDrag {
         return moved
     }
 
-    /// How much is cut off at its start and end now. A moved thing keeps its cuts.
+    /// How much is cut off at its start and end now. Only the one that is pulled changes.
     var cuts: (start: Double, end: Double) {
-        if part == .middle { return (thing.cutStart, thing.cutEnd) }
-        return (thing.cutStart + start - thing.start, thing.cutEnd + thing.end - end)
+        switch part {
+        case .start: (thing.cutStart + start - thing.start, thing.cutEnd)
+        case .middle: (thing.cutStart, thing.cutEnd)
+        case .end: (thing.cutStart, thing.cutEnd + thing.end - end)
+        }
     }
 }

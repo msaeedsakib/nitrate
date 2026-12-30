@@ -44,6 +44,19 @@ struct SceneEditsTests {
         #expect(video.scenes[2].cutStart == 0)
     }
 
+    /// 1.5 + 7.2 - 7.2 is not exactly 1.5.
+    @Test func aStartThatIsPulledTooFarLeavesTheEndAsItIs() throws {
+        var video = Contents(
+            width: 1080, height: 1920, fps: 60, scenes: [SceneItem(id: "brain", name: "Brain", length: 4.5, cutEnd: 1.5)])
+        var drag = TimelineDrag(
+            thing: TimelineRow.Thing(selection: .scene("brain"), name: "Brain", start: 4.2, end: 7.2, cutEnd: 1.5),
+            part: .start, fps: 60, scale: 100, length: 20, height: 100)
+        drag.distance = 2.9
+        try video.cutScene("brain", start: drag.cuts.start, end: drag.cuts.end)
+        #expect(video.scenes[0].cutStart == 2.5)
+        #expect(video.scenes[0].cutEnd == 1.5)
+    }
+
     @Test func removingASceneTakesWhatBelongsToIt() throws {
         var video = video
         try video.removeScene("net")

@@ -67,6 +67,50 @@ final class EditSessionTests {
         #expect(session.contents == before)
     }
 
+    @Test func wordsThatWereEmptiedAreGoneBeforeTheNextCaptionComes() throws {
+        let (_, session) = try open()
+        session.add { $0.addCaption("You pick your chips.", at: 0) }
+        let before = session.contents
+        session.type("", into: try #require(session.selection))
+        session.add { $0.addCaption("Now", at: 0) }
+        #expect(session.contents.captions.map(\.text) == ["Now"])
+        session.undo()
+        #expect(session.contents.captions.isEmpty)
+        session.undo()
+        #expect(session.contents == before)
+    }
+
+    @Test func theSameFieldOfTwoThingsIsTwoSteps() throws {
+        let (_, session) = try open()
+        session.add { $0.addCaption("You pick your chips.", at: 0) }
+        session.add { $0.addCaption("Now", at: 0) }
+        var steps = [session.contents]
+        for index in 0...1 {
+            session.selection = .caption(session.contents.captions[index].id)
+            session.change(group: "To") { $0.captions[index].to = 1.5 }
+            steps.append(session.contents)
+        }
+        session.undo()
+        #expect(session.contents == steps[1])
+        session.undo()
+        #expect(session.contents == steps[0])
+    }
+
+    /// While 1500 is typed the width is 1, 15 and 150 first, and a picture that small has to be further inside.
+    @Test func aWidthThatIsTypedLeavesThePictureWhereItIs() throws {
+        let (_, session) = try open()
+        session.change {
+            $0.top = [Top(id: "logo", type: .picture, file: "logo.png", x: -500, y: 960, width: 1600, from: 0, to: 1)]
+        }
+        for width in [1.0, 15, 150, 1500] {
+            session.change(group: "Width") {
+                $0.changeTop("logo", least: CGSize(width: 1, height: 1)) { $0.measure = width }
+            }
+        }
+        #expect(session.contents.top[0].width == 1500)
+        #expect(session.contents.top[0].x == -500)
+    }
+
     @Test func anEditIsOnDiskWithinTwoSecondsWhileOthersFollow() async throws {
         let (id, session) = try open()
         let limit = ContinuousClock.now + .seconds(2)

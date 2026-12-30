@@ -213,12 +213,17 @@ private struct PictureField: View {
 
     private func choose() async {
         guard let picture = await Outside.choosePicture() else { return }
-        if SmallPicture.read(picture) == nil {
+        do {
+            try await OwnFile.check(picture, as: .picture)
+        } catch {
             problem = "Nitrate can’t read this file as a picture. Choose another file."
             return
         }
-        let added = await model.library.addFiles([picture], to: session.video)
-        if let copy = added.copies.first { take("/files/\(copy.lastPathComponent)") }
-        problem = added.failed.first.map { "Couldn’t copy “\($0.file.lastPathComponent)”. \($0.reason)" }
+        do {
+            let copy = try await model.library.add(picture, as: .picture, to: session.video)
+            take("/files/\(copy.lastPathComponent)")
+        } catch {
+            problem = "Couldn’t copy “\(picture.lastPathComponent)”. \(error.localizedDescription)"
+        }
     }
 }

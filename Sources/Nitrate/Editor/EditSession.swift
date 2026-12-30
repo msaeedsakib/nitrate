@@ -12,7 +12,10 @@ final class EditSession {
         didSet {
             control = nil
             isJustAdded = false
-            if selection != oldValue { endWords() }
+            if selection != oldValue {
+                endWords()
+                endGroup()
+            }
         }
     }
     /// The name of the control that was clicked in the picture.
@@ -70,12 +73,14 @@ final class EditSession {
     /// Whether the contents are others than those that were taken.
     var isEdited: Bool { contents != taken }
 
-    /// Makes an edit. Edits with the same `group` that follow each other are one step to undo, until `endGroup`.
+    /// Makes an edit. Edits with the same `group` that follow each other are one step to undo, until `endGroup`. Each of them
+    /// replaces the one before, so that nothing is left of a number that was typed only half.
     func change(group: String? = nil, _ edit: (inout Contents) throws -> Void) rethrows {
-        var new = contents
+        let isNext = group != nil && group == self.group
+        var new = isNext ? undoable.last ?? contents : contents
         try edit(&new)
         guard new != contents else { return }
-        if group == nil || group != self.group {
+        if !isNext {
             endGroup()
             undoable.append(contents)
             self.group = group
@@ -86,6 +91,7 @@ final class EditSession {
 
     /// Makes an edit that adds something, and selects it.
     func add(_ edit: (inout Contents) -> Selection) {
+        endWords()
         var added: Selection?
         change { added = edit(&$0) }
         selection = added
