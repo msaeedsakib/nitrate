@@ -257,11 +257,18 @@ final class JobLine {
 
     // MARK: Running
 
-    /// Starts the first job in the line that waits for nothing but its turn. An upload that was interrupted kept its place, so
-    /// it comes before those that were added later.
+    /// Starts the first job in the line that waits for nothing but its turn.
     private func runNext() {
+        let freed = jobs.filter { $0.state == .waiting && $0.waitsFor != nil && hindrance(of: $0) == nil }.map(\.id)
         for job in jobs where job.state == .waiting && job.waitsFor != hindrance(of: job) {
             change(job.id) { $0.waitsFor = hindrance(of: job) }
+        }
+        if !freed.isEmpty {
+            // An upload that can go on goes before the others in the line.
+            let first = jobs.filter { freed.contains($0.id) }
+            jobs.removeAll { freed.contains($0.id) }
+            jobs.insert(contentsOf: first, at: jobs.firstIndex { $0.state == .waiting } ?? jobs.endIndex)
+            try? write()
         }
         guard current == nil else { return }
         guard let job = jobs.first(where: { $0.state == .waiting && $0.waitsFor == nil }), let step = steps[job.type] else {

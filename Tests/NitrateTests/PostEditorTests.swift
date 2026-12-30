@@ -180,6 +180,22 @@ final class PostEditorTests {
         #expect(form.remote?.entries.keys.sorted() == ["PLUCmadeup-kettle-1"])
     }
 
+    @Test func aTextThatComesWhileChangesAreSentStays() async throws {
+        let (video, _) = try await posted(FormValues(title: "Why kettles sing", description: "Steam."))
+        let form = PostedForm(video: video, editor: model.postEditor)
+        await form.read()
+        form.change { $0.title = "Why lids rattle" }
+        form.send()
+        form.change { $0.description = "Steam and a small hole." }
+        let limit = ContinuousClock.now + .seconds(30)
+        while form.isSending {
+            try #require(ContinuousClock.now < limit)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(form.remote?.values.title == "Why lids rattle")
+        #expect(form.changes == Form(description: "Steam and a small hole."))
+    }
+
     @Test func anAgentChangesOnlyTheFieldsAndThePostItNames() async throws {
         let (video, first) = try await posted(FormValues(title: "Why kettles sing", description: "Steam."))
         let (_, second) = try await posted(FormValues(title: "Why lids rattle"))

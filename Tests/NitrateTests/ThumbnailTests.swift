@@ -54,6 +54,23 @@ final class ThumbnailTests {
         #expect(try self.type(of: data) == UTType(mimeType: type)?.identifier)
     }
 
+    /// An agent reaches the video's files through its working folder.
+    @Test func aMomentThatIsKeptCannotBeWrittenOver() async throws {
+        let id = try library.create(
+            NewVideo(name: "Steam", owner: .channel("UCmadeup-kettle"), kind: .short, shape: .vertical)
+        ).id
+        let version = try #require(library.video(id)).versionFolder(1)
+        try VersionFolder.make(version)
+        try Data("<!doctype html><script>window.scene = {}</script>".utf8).write(to: version.appending(path: "steam.html"))
+        let scene = SceneItem(id: "s1", name: "Steam", page: "steam.html", length: 1)
+        try Contents(width: 1080, height: 1920, fps: 30, scenes: [scene]).write(to: version)
+        try library.update(id) { ($0.current, $0.versions) = (1, [VersionInfo(number: 1)]) }
+
+        let video = try #require(library.video(id))
+        let file = video.folder.appending(path: try await Thumbnail.moment(0, of: video))
+        #expect(!FileManager.default.isWritableFile(atPath: file.path))
+    }
+
     @Test func aPictureFromAWorkingFolderIsCopied() async throws {
         let kettle = Owner.channel("UCmadeup-kettle")
         let video = try library.create(NewVideo(name: "Steam", owner: kettle, kind: .short, shape: .vertical))

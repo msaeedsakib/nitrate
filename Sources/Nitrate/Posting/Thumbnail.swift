@@ -24,6 +24,7 @@ enum Thumbnail {
         let file = try video.folder.appending(path: "files/Thumbnail.png").withFreeName {
             try picture.write(to: $0, options: .withoutOverwriting)
         }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
         return "files/\(file.lastPathComponent)"
     }
 

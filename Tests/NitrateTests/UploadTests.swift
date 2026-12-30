@@ -356,18 +356,18 @@ final class UploadTests {
             places: places, library: library, channels: channels, steps: [.upload: turns, .save: turns])
         let id = try makeVideo()
         google.revoke("UCmadeup-kettle")
-        try line.upload(id, form: FormValues(title: "Why kettles sing"))
+        await #expect(throws: YouTubeProblem.self) { _ = try await self.youtube.playlists(of: "UCmadeup-kettle") }
         for name in ["1.mp4", "2.mp4"] { try line.save(id, to: home.appending(path: name)) }
-        try await wait { turns.log.count == 2 }
-        #expect(turns.log == ["upload", "1.mp4"])
-        #expect(line.jobs.map(\.waitsFor) == [.signIn, nil, nil])
+        try line.upload(id, form: FormValues(title: "Why kettles sing"))
+        try await wait { turns.log.count == 1 }
+        #expect(line.jobs.map(\.waitsFor) == [nil, nil, .signIn])
 
         _ = try await channels.connect()
         #expect(line.jobs.map(\.waitsFor) == [nil, nil, nil])
-        #expect(turns.log.count == 2)
+        #expect(turns.log.count == 1)
         turns.isOpen = true
         try await wait { line.jobs.isEmpty }
-        #expect(turns.log == ["upload", "1.mp4", "upload", "2.mp4"])
+        #expect(turns.log == ["1.mp4", "upload", "2.mp4"])
         #expect(library.video(id)?.posts.count == 1)
     }
 

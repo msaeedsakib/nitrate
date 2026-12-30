@@ -57,7 +57,8 @@ final class PostedForm {
         // The changes are for this post, also when a newer one comes.
         picked = post?.id
         change(&changes)
-        changes.drop(sameAs: known)
+        // While changes are being sent, what is known is about to be something else.
+        if sending == nil { changes.drop(sameAs: known) }
         (notSent, wasSent) = (nil, false)
     }
 
@@ -87,15 +88,16 @@ final class PostedForm {
 
     func send() {
         guard sending == nil, let post else { return }
-        let changes = changes
+        let (changes, values) = (changes, values)
         (notSent, wasSent) = (nil, false)
         sending = Task {
             defer { sending = nil }
             do {
                 let now = try await editor.send(changes, to: post, of: video)
                 try Task.checkCancellation()
-                self.changes = Form()
-                wasSent = true
+                // A text that was being written anew can have come meanwhile.
+                self.changes.drop(sameAs: values)
+                wasSent = !isChanged
                 await show(now, afterSending: changes, to: post)
             } catch _ where Task.isCancelled {
             } catch {
