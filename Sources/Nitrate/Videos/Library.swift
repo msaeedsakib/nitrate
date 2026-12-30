@@ -101,7 +101,7 @@ final class Library {
     }
 
     private func freeFolder(for name: String) -> URL {
-        let name = name.replacing(/^\.|[\/:]/, with: "-")
+        let name = name.asFileName
         var folder = root.appending(path: name, directoryHint: .isDirectory)
         var number = 2
         while FileManager.default.fileExists(atPath: folder.path) {

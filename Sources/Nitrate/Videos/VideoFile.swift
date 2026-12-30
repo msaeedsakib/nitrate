@@ -13,12 +13,27 @@ enum VideoFile {
         let sound = try await SoundMix.make(contents, folder: folder)
         let hidden = temporary(id, beside: file)
         removeTemporary(id, beside: file)
+        let target = file.deletingLastPathComponent()
+        // Finds the folder also when it was moved meanwhile, and the half file with it.
+        let bookmark = try? target.bookmarkData()
         do {
             try await write(contents, sound, folder: folder, to: hidden, progress: progress)
             try Task.checkCancellation()
             return try place(hidden, at: file, keepsExisting: keepsExisting)
         } catch {
             removeTemporary(id, beside: file)
+            guard FileManager.default.fileExists(atPath: target.path) else {
+                var isStale = false
+                if let bookmark,
+                    let moved = try? URL(
+                        resolvingBookmarkData: bookmark, options: .withoutMounting, bookmarkDataIsStale: &isStale)
+                {
+                    removeTemporary(id, beside: moved.appending(path: file.lastPathComponent))
+                }
+                // With the variant macOS says "The folder", not "The file".
+                throw CocoaError(
+                    .fileNoSuchFile, userInfo: [NSFilePathErrorKey: target.path, "NSUserStringVariant": "Folder"])
+            }
             throw error
         }
     }

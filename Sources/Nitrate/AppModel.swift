@@ -20,6 +20,7 @@ final class AppModel {
     let library: Library
     let styles: Styles
     let pictures: Pictures
+    let line: JobLine
     let agentServer: AgentServer
     var page = Page.allVideos
     var editor: Editor?
@@ -33,15 +34,21 @@ final class AppModel {
         library = Library(places: places)
         styles = Styles(places: places, library: library)
         pictures = Pictures(places: places, library: library)
+        line = JobLine(places: places, library: library)
         agentServer = AgentServer(port: places.port)
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
         }
+        library.leaving.append { [weak self] id in await self?.line.cancelAll(of: id) }
+        library.gone.append { [weak self] id in Task { await self?.line.cancelAll(of: id) } }
         library.beforeTakingIn.append { [weak self] id in
             if self?.editor?.video == id { self?.editor?.session?.save() }
         }
         library.takenIn.append { [weak self] id in
             if self?.editor?.video == id { self?.editor?.takeVersion() }
+        }
+        line.beforeCloning = { [weak self] id in
+            if self?.editor?.video == id { try self?.editor?.session?.write() }
         }
     }
 }

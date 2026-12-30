@@ -16,6 +16,8 @@ struct VideoAnswer: Encodable {
     let created: String
     let files: [String]
     let media: [String]
+    let saved: [SavedAnswer]
+    let jobs: [JobAnswer]
     /// The current version, when it is asked for.
     let contents: Contents?
 
@@ -31,14 +33,38 @@ struct VideoAnswer: Encodable {
         noStyle = style == nil ? "No style is set. The choice is yours." : nil
         status = video.status.title
         length = model.pictures.length(of: video)
-        created = video.created.formatted(Date.ISO8601FormatStyle(timeZone: .current))
+        created = video.created.forAgents
         files = video.files.map { video.folder.appending(path: "files/\($0)").path }
         let media = video.folder.appending(path: "media")
         self.media = ((try? FileManager.default.contentsOfDirectory(atPath: media.path)) ?? [])
             .filter { !$0.hasPrefix(".") }
             .sorted()
             .map { media.appending(path: $0).path }
+        saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
+        jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
         self.contents = contents
+    }
+}
+
+struct SavedAnswer: Encodable {
+    let path: String
+    let date: String
+}
+
+struct JobAnswer: Encodable {
+    let type: JobType
+    let state: JobState
+    /// The share that is done, from 0 to 1.
+    let progress: Double
+    let path: String?
+    let reason: String?
+
+    init(_ job: Job) {
+        type = job.type
+        state = job.state
+        progress = job.progress
+        path = job.place?.path
+        reason = job.reason
     }
 }
 
@@ -54,6 +80,10 @@ struct StyleAnswer: Encodable {
         line = style.line.isEmpty ? nil : style.line
         picture = styles.picture(style)?.path
     }
+}
+
+extension Date {
+    fileprivate var forAgents: String { formatted(Date.ISO8601FormatStyle(timeZone: .current)) }
 }
 
 extension Owner {

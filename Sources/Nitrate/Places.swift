@@ -6,6 +6,7 @@ struct Places: Sendable {
     var support = URL.applicationSupportDirectory.appending(path: "Nitrate", directoryHint: .isDirectory)
     /// What can be made again at any time.
     var caches = URL.cachesDirectory.appending(path: "Nitrate", directoryHint: .isDirectory)
+    var downloads = URL.downloadsDirectory
     nonisolated(unsafe) var preferences = UserDefaults.standard
     var keychainService = "com.irixsoft.nitrate"
     var port: UInt16 = 47823
@@ -29,7 +30,11 @@ struct Places: Sendable {
         videos = home.appending(path: "Movies/Nitrate", directoryHint: .isDirectory)
         support = home.appending(path: "Library/Application Support/Nitrate", directoryHint: .isDirectory)
         caches = home.appending(path: "Library/Caches/Nitrate", directoryHint: .isDirectory)
-        preferences = UserDefaults(suiteName: home.appending(path: "Library/Preferences/Nitrate").path)!
+        downloads = home.appending(path: "Downloads", directoryHint: .isDirectory)
+        // Through a link, such as /var, macOS would write into the user's own preferences.
+        try! FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let real = try! home.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath!
+        preferences = UserDefaults(suiteName: "\(real)/Library/Preferences/Nitrate")!
         keychainService += " \(home.path)"
         trash = home.appending(path: "Trash", directoryHint: .isDirectory)
     }

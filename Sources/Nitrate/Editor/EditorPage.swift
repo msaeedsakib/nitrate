@@ -7,6 +7,8 @@ struct EditorPage: View {
     @Local private var showsDetails = false
     /// Why the video could not go back to a version.
     @Local private var failure: String?
+    /// Why a save could not be added to the line.
+    @Local private var notStarted: String?
     let video: Video
 
     private var editor: Editor? {
@@ -35,10 +37,13 @@ struct EditorPage: View {
                     }
                 Button("Video details", systemImage: "info.circle") { showsDetails = true }
                     .help("Video details")
+                Button("Save as MP4…", systemImage: "square.and.arrow.down") { Task { await save() } }
+                    .help("Save as MP4…")
             }
         }
         .sheet(isPresented: $showsDetails) { VideoDetails(video: video) }
         .alert("Couldn’t go back to this version", because: $failure)
+        .alert("Couldn’t add the video to the save queue", because: $notStarted)
         .alert(
             (editor?.notAdded ?? []).map { "Couldn’t add “\($0.file)”" }.joined(separator: "\n"),
             isPresented: Binding { editor?.notAdded.isEmpty == false } set: { if !$0 { editor?.notAdded = [] } }
@@ -64,6 +69,11 @@ struct EditorPage: View {
     private func goBack(to number: Int) {
         showsVersions = false
         do { try model.library.goBack(video.id, to: number) } catch { failure = error.localizedDescription }
+    }
+
+    private func save() async {
+        guard let place = await Outside.choosePlace(name: video.savedName, folder: model.line.lastFolder) else { return }
+        do { try model.line.save(video.id, to: place) } catch { notStarted = error.localizedDescription }
     }
 }
 
@@ -115,11 +125,13 @@ private struct OpenVideo: View {
                     // What Backspace sends on a Mac. `.delete` is another character.
                     .onKeyPress("\u{7F}") { removeSelection() ? .handled : .ignored }
                     Divider()
-                    SidePanel(session: session, preview: preview)
-                        .frame(width: 260)
-                        .frame(maxHeight: .infinity)
-                        .contentShape(.rect)
-                        .gesture(takeKeys)
+                    VStack(spacing: 0) {
+                        SidePanel(session: session, preview: preview).frame(maxHeight: .infinity)
+                        Saves(video: editor.video, tallest: place.size.height * 0.28)
+                    }
+                    .frame(width: 260)
+                    .contentShape(.rect)
+                    .gesture(takeKeys)
                 }
                 Divider()
                 TimelineView(

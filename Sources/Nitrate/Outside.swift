@@ -44,11 +44,13 @@ enum Outside {
         return await answer(of: panel) == .OK ? panel.url : nil
     }
 
+    /// Asks for the place of an MP4 file. The window also asks whether a file that is already there may be replaced.
     static func choosePlace(name: String, folder: URL) async -> URL? {
         #if DEBUG
         if Hidden.isOn { return Hidden.answer("choosePlace \(folder.appending(path: name).path)").first }
         #endif
         let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = name
         panel.directoryURL = folder
         return await answer(of: panel) == .OK ? panel.url : nil
@@ -71,7 +73,15 @@ enum Outside {
         return place
     }
 
-    /// Shows a notification. A click on it opens the page.
+    /// Has macOS ask the user whether the app may show notifications. It does that only once.
+    static func askToNotify() {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.say("outside askToNotify") }
+        #endif
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// Shows a notification, when the user allows them. A click on it opens the page.
     static func notify(title: String, text: String, opens page: Page) {
         #if DEBUG
         if Hidden.isOn { return Hidden.say("outside notify \(title) | \(text) | \(page)") }
@@ -82,11 +92,7 @@ enum Outside {
         content.sound = .default
         content.userInfo = ["page": (try? JSONEncoder().encode(page)) ?? Data()]
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
-            try? await center.add(request)
-        }
+        Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
     nonisolated static func page(of content: UNNotificationContent) -> Page? {

@@ -32,6 +32,7 @@ private struct Bar: View {
             Label("Styles", systemImage: "paintpalette").tag(Page.styles)
             Label("Connect an agent", systemImage: "cable.connector").tag(Page.connectAgent)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { LineInBar() }
     }
 }
 
