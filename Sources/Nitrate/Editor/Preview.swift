@@ -35,6 +35,10 @@ final class Preview {
     private(set) var times: Times
     /// How long the sounds and clips are, by their path. Nothing until they were opened.
     private(set) var lengths: [String: Double]?
+    /// How long the files of the clips on top are, whose sound can end earlier.
+    private(set) var clipLengths: [String: Double] = [:]
+    /// Where the things on top are in the picture, by their `id`.
+    private(set) var drawn: [String: DrawnThing] = [:]
     private(set) var playing = false
     /// What the pages that stopped working said, by the `id` of the scene, `Stage.captionsPage` or `Stage.ownPage`.
     private(set) var failures: [String: String] = [:]
@@ -56,6 +60,7 @@ final class Preview {
     @ObservationIgnored private var pages: [String: PreviewPage] = [:]
     @ObservationIgnored private var failed: [String: PreviewPage.Content] = [:]
     @ObservationIgnored private var knownControls: [String: [Control]] = [:]
+    @ObservationIgnored private var fonts: [String: ShownThing.FontFile] = [:]
     @ObservationIgnored private var run: Task<Void, any Error>?
     @ObservationIgnored private let player = SoundPlayer(muted: Places.current.hidden)
     @ObservationIgnored private var sound: SoundMix?
@@ -133,6 +138,12 @@ final class Preview {
     /// Says how long a file is that comes with the next edit, so that it does not reach to the end at first.
     func know(_ length: Double, of file: String) {
         lengths?[file] = length
+        clipLengths[file] = length
+    }
+
+    /// How far the end of a sound or of a clip on top can be pulled, by the path of its file.
+    func lengths(for part: Selection) -> [String: Double] {
+        if case .top = part { clipLengths } else { lengths ?? [:] }
     }
 
     /// Waits until the present moment is drawn and `lengths` are known, but not for ever.
@@ -245,6 +256,10 @@ final class Preview {
         soundWork = Task { [contents] in
             do {
                 try await Task.sleep(for: pause)
+                for case let path? in contents.top.filter({ $0.type == .clip }).map(\.file) where clipLengths[path] == nil {
+                    guard let file = VersionFolder.file(path, in: folder) else { continue }
+                    clipLengths[path] = try? await OwnFile.length(file)
+                }
                 var mix = try await SoundMix.make(contents, folder: folder)
                 try Task.checkCancellation()
                 // They can be others by now.
@@ -283,7 +298,8 @@ final class Preview {
         let captions = ShownCaption.all(in: contents, times)
         let ownCaptions = contents.captionsPage == nil ? captions : []
         if !times.top.isEmpty || !ownCaptions.isEmpty {
-            let things = ShownThing.all(in: contents, times, folder: folder)
+            fonts = ShownThing.FontFile.all(in: contents, folder: folder, known: fonts)
+            let things = ShownThing.all(in: contents, times, fonts: fonts)
             sheets.append(
                 (Stage.ownPage,
                     PreviewPage.Content(page: Resources.ownPage, span: whole, things: things, captions: ownCaptions)))
@@ -331,7 +347,10 @@ final class Preview {
             } else {
                 let page = ScenePage(page: content.page, folder: folder, width: contents.width, height: contents.height)
                 view.add(page.view)
-                pages[key] = PreviewPage(page, content, quality: resolution.quality, at: moment) { [weak self] message in
+                pages[key] = PreviewPage(
+                    page, content, quality: resolution.quality, at: moment,
+                    drawn: key == Stage.ownPage ? { [weak self] in self?.take($0) } : nil
+                ) { [weak self] message in
                     self?.close(key)
                     self?.failed[key] = self?.sheets.first { $0.key == key }?.content
                     self?.failures[key] = message
@@ -339,6 +358,11 @@ final class Preview {
             }
             pages[key]?.page.view.layer?.zPosition = Double(index)
         }
+    }
+
+    private func take(_ things: [DrawnThing]) {
+        let new = Dictionary(uniqueKeysWithValues: things.map { ($0.id, $0) })
+        if new != drawn { drawn = new }
     }
 
     private func close(_ key: String) {

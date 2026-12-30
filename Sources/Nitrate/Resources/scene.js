@@ -222,6 +222,10 @@
       await stay.drawing
       if (stay.trouble) throw stay.trouble.error
     },
+    // Only the app's own page has them.
+    things() {
+      return JSON.stringify(window.scene.things())
+    },
     control(x, y) {
       return document.elementFromPoint(x, y)?.closest('[data-control]')?.dataset.control ?? null
     }

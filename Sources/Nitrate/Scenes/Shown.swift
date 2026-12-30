@@ -21,6 +21,16 @@ struct ShownThing: Hashable, Encodable, Sendable {
     struct FontFile: Hashable, Encodable {
         var path: String
         var face: String
+
+        /// The files of the fonts of all texts by their families, where the video's files hold them. To look for one takes
+        /// milliseconds, so the `known` ones are taken over.
+        static func all(in contents: Contents, folder: URL, known: [String: FontFile] = [:]) -> [String: FontFile] {
+            var files = known
+            for family in Set(contents.top.compactMap(\.font)) where family != Fonts.system && files[family] == nil {
+                files[family] = Fonts.file(for: family, in: folder).map(FontFile.init)
+            }
+            return files
+        }
     }
 
     var id: String
@@ -42,14 +52,13 @@ struct ShownThing: Hashable, Encodable, Sendable {
     var skip = 0.0
 
     /// The things on top of a video, in seconds from its start.
-    static func all(in contents: Contents, _ times: Times, folder: URL) -> [ShownThing] {
+    static func all(in contents: Contents, _ times: Times, fonts: [String: FontFile]) -> [ShownThing] {
         times.top.compactMap { placed in
             contents.top.first { $0.id == placed.id }.map { thing in
                 ShownThing(
                     id: thing.id, type: thing.type, file: thing.file, text: thing.text, font: thing.font,
-                    fontFile: thing.font.flatMap { Fonts.file(for: $0, in: folder) }.map(FontFile.init),
-                    size: thing.size, color: thing.color, x: thing.x, y: thing.y, width: thing.width,
-                    from: placed.start, to: placed.end, skip: placed.skip)
+                    fontFile: thing.font.flatMap { fonts[$0] }, size: thing.size, color: thing.color, x: thing.x,
+                    y: thing.y, width: thing.width, from: placed.start, to: placed.end, skip: placed.skip)
             }
         }
     }
@@ -58,4 +67,14 @@ struct ShownThing: Hashable, Encodable, Sendable {
     static func scene(_ scene: SceneItem) -> ShownThing {
         ShownThing(id: scene.id, type: .clip, file: scene.clip, from: 0, to: scene.length)
     }
+}
+
+/// A thing on top as the app's own page has drawn it.
+struct DrawnThing: Hashable, Decodable, Sendable {
+    var id: String
+    /// In pixels of the video, from its upper left corner.
+    var frame: CGRect
+    /// How wide and high it is at least, wherever it stands, for every pixel of its `measure`. The lines of a text break near
+    /// the edges of the video.
+    var least: CGSize
 }

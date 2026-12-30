@@ -77,11 +77,11 @@ extension Contents {
         pullEnd(part, lengths) { [t] _ in t }
     }
 
-    /// Sets how much is cut off at the start of a sound. It starts later by as much.
-    mutating func cutSound(_ id: String, start cut: Double, lengths: [String: Double]) {
-        guard let sound = sounds.first(where: { $0.id == id }) else { return }
-        let start = sound.at + Frames.snap(cut, fps: fps) - sound.cutStart
-        pullStart(.sound(id), lengths) { zero in zero + start }
+    /// Sets how much is cut off at the start of a sound or of a clip on top. It starts later by as much.
+    mutating func cutStart(of part: Selection, _ cut: Double, lengths: [String: Double]) {
+        guard let thing = self[part] else { return }
+        let start = thing.earliest + Frames.snap(cut, fps: fps)
+        pullStart(part, lengths) { zero in zero + start }
     }
 
     mutating func cutSound(_ id: String, end cut: Double, lengths: [String: Double]) {
@@ -92,9 +92,16 @@ extension Contents {
 
     // MARK: Volume and words
 
-    mutating func setVolume(_ volume: Double, ofSound id: String) {
-        guard let index = sounds.firstIndex(where: { $0.id == id }) else { return }
-        sounds[index].volume = min(max(0, volume), 2)
+    /// Sets how loud a sound or an own clip is.
+    mutating func setVolume(_ volume: Double, of part: Selection) {
+        let volume = min(max(0, volume), 2)
+        if case .sound(let id) = part, let index = sounds.firstIndex(where: { $0.id == id }) {
+            sounds[index].volume = volume
+        } else if case .scene(let id) = part, let index = scenes.firstIndex(where: { $0.id == id }) {
+            scenes[index].volume = volume
+        } else if case .top(let id) = part, let index = top.firstIndex(where: { $0.id == id }) {
+            top[index].volume = volume
+        }
     }
 
     /// The words of a caption or of an own text.
@@ -124,7 +131,8 @@ extension Contents {
         return (zero + thing.begins, zero + thing.ends)
     }
 
-    private func held(_ t: Double) -> Double {
+    /// A time of the video, not before its first frame and not after its last.
+    func held(_ t: Double) -> Double {
         min(max(0, t), Frames.last(Times(self).length, fps: fps)).clean
     }
 
@@ -135,8 +143,11 @@ extension Contents {
         return placed.start - placed.skip
     }
 
+    /// The scene at the first whole frame from a time on. An agent's times can lie between two frames, and a scene that ends
+    /// before the next one would leave nothing to see of what starts there.
     private func name(ofSceneAt t: Double, _ times: Times) -> String? {
-        let scene = times.scene(startingFor: held(t))
+        let frame = ((t - Frames.tolerance) * Double(fps)).rounded(.up) / Double(fps)
+        let scene = times.scene(startingFor: held(frame))
         return scenes.first { $0.id == scene?.id }?.name
     }
 

@@ -36,13 +36,17 @@ final class PreviewPage {
     private var shown: State?
     private var work: Task<Void, Never>?
     private var watch: Task<Void, Never>?
+    private let drawn: (([DrawnThing]) -> Void)?
     private let failed: (String) -> Void
 
-    /// The view has to be in a window. `failed` gets the page's words when it stopped working, and nothing comes after it.
+    /// The view has to be in a window. `drawn` gets where the things on top are, each time they were drawn anew. `failed` gets
+    /// the page's words when it stopped working, and nothing comes after it.
     init(
-        _ page: ScenePage, _ content: Content, quality: Double, at moment: Moment, failed: @escaping (String) -> Void
+        _ page: ScenePage, _ content: Content, quality: Double, at moment: Moment, drawn: (([DrawnThing]) -> Void)?,
+        failed: @escaping (String) -> Void
     ) {
         self.page = page
+        self.drawn = drawn
         self.failed = failed
         wanted = State(content: content, quality: quality, moment: moment)
         work = Task { await catchUp() }
@@ -75,6 +79,7 @@ final class PreviewPage {
                 watch?.cancel()
                 try await fill(next)
                 try await page.place(next.moment.time, in: next.content.span, since: next.moment.since)
+                if let drawn { drawn(try await page.drawnThings()) }
                 shown = next
                 if next.moment.since != nil { watch = Task { await follow() } }
             }

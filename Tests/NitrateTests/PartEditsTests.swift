@@ -50,4 +50,32 @@ struct PartEditsTests {
         video.pull(.sound("music"), start: 10, lengths: lengths)
         #expect(video == self.video)
     }
+
+    /// At 6.5 there are 1.1 seconds left of Coil, and at 7.2 Net has begun.
+    @Test func aNewPictureAndANewTextStartInTheMiddleForThreeSeconds() {
+        var video = video
+        _ = video.addTop(video.newPicture("/files/logo.png", at: 6.5))
+        _ = video.addTop(video.newText("Look", at: 7.2))
+        #expect(video.top.map(\.scene) == ["Coil", "Net"])
+        for (thing, start) in zip(video.top, [3.5, 0.2]) {
+            #expect((thing.x, thing.y) == (540, 960))
+            #expect(abs(thing.from - start) < Frames.tolerance)
+            #expect(abs(thing.to - start - 3) < Frames.tolerance)
+        }
+        #expect(video.top[0].width == 540)
+        #expect(video.top[1].size == 72)
+        #expect(video.top[1].font == "system-ui")
+        #expect(video.top[1].color == "#ffffff")
+    }
+
+    /// The first frame of the caption is at 4.4167, when Press is over.
+    @Test func aThingBetweenTwoFramesBelongsToTheSceneOfItsFirstFrame() {
+        var video = video
+        video.scenes[0].length = 4.41
+        video.scenes[1].overlap = 0
+        video.captions = [Caption(id: "late", text: "Now", from: 4.405, to: 6)]
+        video.belongToScene(.caption("late"))
+        #expect(video.captions[0].scene == "Coil")
+        #expect(Times(video).captions.first?.plays(at: 265.0 / 60) == true)
+    }
 }

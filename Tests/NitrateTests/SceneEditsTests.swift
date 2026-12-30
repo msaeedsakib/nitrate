@@ -73,4 +73,22 @@ struct SceneEditsTests {
         #expect(video.scenes[2].overlap == 0.4)
         #expect(Times(video).scenes[0].start == 0)
     }
+
+    @Test func aClipAddedTwiceHasTwoNamesAndMovesWhatFollowsByItsLength() throws {
+        var video = video
+        for _ in 1...2 { _ = video.addClip("/files/beach.mov", name: "Beach", length: 2.5, at: 2) }
+        #expect(video.scenes.map(\.name) == ["Press", "Coil", "Beach 2", "Beach", "Net"])
+        #expect(video.scenes.map(\.overlap) == [0, 0.4, 0, 0, 0.6])
+
+        let (before, after) = (Times(self.video), Times(video))
+        #expect(abs(after.scenes[4].start - before.scenes[2].start - 5) < Frames.tolerance)
+        #expect(abs(after.length - before.length - 5) < Frames.tolerance)
+        func start(_ id: String, _ times: Times) throws -> Double {
+            try #require((times.sounds + times.captions + times.top).first { $0.id == id }).start
+        }
+        for id in ["signal", "bag", "arrow"] {
+            #expect(abs(try start(id, after) - start(id, before) - 5) < Frames.tolerance)
+        }
+        for id in ["music", "motor", "title", "logo"] { #expect(try start(id, after) == start(id, before)) }
+    }
 }

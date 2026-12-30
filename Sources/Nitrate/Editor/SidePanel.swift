@@ -57,8 +57,10 @@ struct SidePanel: View {
                 if let sound = session.contents.sounds.first(where: { $0.id == id }) {
                     SoundFields(session: session, sound: sound, preview: preview)
                 }
-            case .top:
-                EmptyView()
+            case .top(let id):
+                if let thing = session.contents.top.first(where: { $0.id == id }) {
+                    TopFields(session: session, thing: thing, preview: preview)
+                }
             }
         }
         .formStyle(.grouped)
@@ -115,6 +117,9 @@ private struct SceneTimes: View {
             SecondsField("Trim from end", scene.cutEnd, in: session) {
                 try $0.cutScene(scene.id, start: scene.cutStart, end: $1)
             }
+            if scene.clip != nil {
+                VolumeField(volume: scene.volume, session: session) { $0.setVolume($1, of: .scene(scene.id)) }
+            }
         } header: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(scene.clip == nil ? "Scene" : "Your clip").font(.callout).foregroundStyle(.secondary)
@@ -167,14 +172,14 @@ private struct SoundFields: View {
 
     var body: some View {
         let part = Selection.sound(sound.id)
-        let lengths = preview.lengths ?? [:]
+        let lengths = preview.lengths(for: part)
         Section {
-            VolumeField(volume: sound.volume, session: session) { $0.setVolume($1, ofSound: sound.id) }
+            VolumeField(volume: sound.volume, session: session) { $0.setVolume($1, of: part) }
             SecondsField("Start at", session.contents.span(of: part, preview.times).start, in: session) {
                 $0.place(part, at: $1)
             }
             SecondsField("Trim from start", sound.cutStart, in: session) {
-                $0.cutSound(sound.id, start: $1, lengths: lengths)
+                $0.cutStart(of: part, $1, lengths: lengths)
             }
             SecondsField("Trim from end", sound.cutEnd, in: session) { $0.cutSound(sound.id, end: $1, lengths: lengths) }
             BelongsPicker(session: session, part: part, scene: sound.scene)
@@ -266,7 +271,7 @@ struct VolumeField: View {
     }
 }
 
-private struct RemovalButton: View {
+struct RemovalButton: View {
     let title: String
     let part: Selection
     let session: EditSession

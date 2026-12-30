@@ -134,6 +134,12 @@ final class ScenePage: NSObject {
         try await call("set", "things", JSONSerialization.jsonObject(with: JSONEncoder().encode(things)))
     }
 
+    /// Where the things are, also those that do not show at this moment. A clip has its height once it was drawn.
+    func drawnThings() async throws -> [DrawnThing] {
+        guard let list = try await call("things") as? String else { return [] }
+        return try JSONDecoder().decode([DrawnThing].self, from: Data(list.utf8))
+    }
+
     /// Moves the page to a moment, in seconds from its own start.
     func draw(_ t: Double) async throws {
         try await call("draw", t)

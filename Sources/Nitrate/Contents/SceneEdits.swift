@@ -8,6 +8,22 @@ extension Contents {
     /// How much of a scene a cut always leaves, in seconds.
     private static let shortestScene = 0.5
 
+    /// Adds an own clip as a scene, whose index is the one it has afterwards. It lasts whole frames, so that what comes after
+    /// it stays on them.
+    mutating func addClip(_ file: String, name: String, length: Double, at index: Int) -> Selection {
+        let names = Set(scenes.map(\.name))
+        var free = name
+        var number = 2
+        while names.contains(free) {
+            free = "\(name) \(number)"
+            number += 1
+        }
+        let frames = max(1, ((length + Frames.tolerance) * Double(fps)).rounded(.down))
+        scenes.insert(SceneItem(name: free, clip: file, length: frames / Double(fps)), at: index)
+        giveIDs()
+        return .scene(scenes[index].id)
+    }
+
     /// The index is the one the scene has afterwards.
     mutating func moveScene(_ id: String, to index: Int) throws {
         let scene = scenes.remove(at: try place(ofScene: id))

@@ -82,6 +82,8 @@ private struct OpenVideo: View {
                             .padding([.horizontal, .top], 16)
                             .padding(.bottom, 4)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // The frame of a thing on top can be much larger than the picture.
+                            .clipped()
                             .contentShape(.rect)
                             .onTapGesture { session.selection = nil }
                         if let problem = preview.soundProblem {
@@ -152,11 +154,16 @@ private struct OpenVideo: View {
     private var picture: some View {
         GeometryReader { place in
             ZStack {
-                ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
-                Failures(preview: preview)
+                ZStack {
+                    ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
+                    Failures(preview: preview)
+                }
+                .contentShape(.rect)
+                // It can also be held where it is outside the picture.
+                TopFrame(session: session, preview: preview, scale: place.size.width / Double(preview.contents.width))
             }
-            .contentShape(.rect)
             .onTapGesture { point in
+                guard CGRect(origin: .zero, size: place.size).contains(point) else { return }
                 let scale = Double(preview.contents.width) / place.size.width
                 Task { await editor.click(at: CGPoint(x: point.x * scale, y: point.y * scale)) }
             }

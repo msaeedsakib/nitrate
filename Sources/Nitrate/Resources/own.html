@@ -55,16 +55,26 @@
       await picture.decode().catch(() => { throw `${file} could not be shown.` })
       return picture
     },
-    async text({ text, font, fontFile, size, color }) {
+    text() {
       const box = document.createElement('div')
       box.className = 'text'
       box.dir = 'auto'
-      box.textContent = text
-      box.style.fontFamily = `${CSS.escape(fontFile ? await loadFont(fontFile) : font)}, system-ui`
-      box.style.fontSize = `${size}px`
-      box.style.color = color
       return box
     }
+  }
+
+  const write = async (box, { text, font, fontFile, size, color }) => {
+    const family = CSS.escape(fontFile ? await loadFont(fontFile) : font)
+    if (box.textContent !== text) box.textContent = text
+    Object.assign(box.style, { fontFamily: `${family}, system-ui`, fontSize: `${size}px`, color })
+  }
+
+  // What is there already is only changed, so that a clip does not load again while it is moved.
+  const elementOf = async thing => {
+    const old = shownThings.find(({ id, type, file }) => id === thing.id && type === thing.type && file === thing.file)
+    const element = old?.element ?? await make[thing.type](thing)
+    if (thing.type === 'text') await write(element, thing)
+    return element
   }
 
   const place = (element, { id, type, x, y, width }) => {
@@ -73,7 +83,22 @@
     element.style.setProperty('--x', `${x}px`)
     element.style.left = `${x}px`
     element.style.top = `${y}px`
-    if (type !== 'text') element.style.width = `${width}px`
+    if (type !== 'text') return element.style.width = `${width}px`
+    element.classList.remove('broken')
+    element.classList.toggle('broken', element.offsetWidth > innerWidth)
+  }
+
+  // The narrowest and the flattest a thing can be. Those of a text are at the edge and in the middle of the video.
+  const least = ({ element, type }) => {
+    if (type !== 'text') return [element.offsetWidth, element.offsetHeight]
+    const x = element.style.getPropertyValue('--x')
+    const at = place => {
+      element.style.setProperty('--x', place)
+      return element
+    }
+    const size = [at('0px').offsetWidth, at('50vw').offsetHeight]
+    at(x)
+    return size
   }
 
   let shownThings = []
@@ -83,10 +108,11 @@
   window.scene = {
     async set(name, list) {
       if (name === 'things') {
-        shownThings = await Promise.all(list.map(async thing => ({ ...thing, element: await make[thing.type](thing) })))
+        shownThings = await Promise.all(list.map(async thing => ({ ...thing, element: await elementOf(thing) })))
+        const elements = shownThings.map(thing => thing.element)
+        if (elements.length !== things.children.length || elements.some((element, index) => element !== things.children[index]))
+          things.replaceChildren(...elements)
         for (const thing of shownThings) place(thing.element, thing)
-        things.replaceChildren(...shownThings.map(thing => thing.element))
-        for (const text of things.querySelectorAll('.text')) text.classList.toggle('broken', text.offsetWidth > innerWidth)
       }
       if (name === 'captions') {
         shownCaptions = list.map(caption => ({ ...caption, element: document.createElement('span') }))
@@ -96,6 +122,13 @@
         }
         captions.replaceChildren(...shownCaptions.map(caption => caption.element))
       }
+    },
+    things() {
+      return shownThings.map(thing => {
+        const { x, y, width, height } = thing.element.getBoundingClientRect()
+        const measure = thing.type === 'text' ? thing.size : thing.width ?? innerWidth
+        return { id: thing.id, frame: [[x, y], [width, height]], least: least(thing).map(side => side / measure) }
+      })
     },
     draw(t) {
       for (const thing of shownThings) {

@@ -89,7 +89,8 @@ final class Stage {
         if (times.top + ownCaptions).contains(where: { $0.plays(at: t) }) {
             layers.append(
                 Layer(key: .own, name: Self.ownPage, page: Resources.ownPage, time: t) { [contents, times, folder] page in
-                    try await page.setThings(ShownThing.all(in: contents, times, folder: folder))
+                    let fonts = ShownThing.FontFile.all(in: contents, folder: folder)
+                    try await page.setThings(ShownThing.all(in: contents, times, fonts: fonts))
                     if contents.captionsPage == nil { try await page.setCaptions(ShownCaption.all(in: contents, times)) }
                 })
         }

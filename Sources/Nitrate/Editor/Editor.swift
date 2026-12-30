@@ -110,19 +110,61 @@ final class Editor {
         session.add { $0.addCaption("Your caption", at: preview.time) }
     }
 
+    /// Adds a text on top at the present moment.
+    func addText() {
+        preview?.pause()
+        guard let session, let preview else { return }
+        session.add { $0.addTop($0.newText("Your text", at: preview.time)) }
+    }
+
     /// Asks for sound files and adds each at the present moment.
     func addSounds() async {
+        await add(.sound) { $0.addSound($1.path, name: $1.name, length: $1.length, at: $2) }
+    }
+
+    /// Asks for clips and puts each on top at the present moment.
+    func addClips() async {
+        await add(.clip) { $0.addTop($0.newClip($1.path, length: $1.length, at: $2)) }
+    }
+
+    /// Asks for pictures and puts each on top at the present moment.
+    func addPictures() async {
+        await add(.picture) { $0.addTop($0.newPicture($1.path, at: $2)) }
+    }
+
+    /// Asks for clips and puts them one after the other between the scenes, the first at the index. Shows where the last one
+    /// starts.
+    func addSceneClips(at index: Int) async {
+        var next = index
+        await add(.clip) { contents, file, _ in
+            defer { next += 1 }
+            return contents.addClip(file.path, name: file.name, length: file.length, at: min(next, contents.scenes.count))
+        }
+        guard next > index, let preview, case .scene(let id) = session?.selection else { return }
+        if let clip = preview.times.scenes.first(where: { $0.id == id }) { preview.jump(to: clip.start) }
+    }
+
+    /// A file of the user that is in the video's files now.
+    private struct Added {
+        let path: String
+        let name: String
+        /// 0 for a picture.
+        let length: Double
+    }
+
+    /// The edit gets the present moment too.
+    private func add(_ kind: OwnFile.Kind, _ edit: (inout Contents, Added, Double) -> Selection) async {
         preview?.pause()
         for file in await Outside.chooseFiles() {
             do {
-                guard let copy = try await model?.library.addSound(file, to: video) else { return }
-                let length = try await OwnFile.length(copy)
+                guard let copy = try await model?.library.add(file, as: kind, to: video) else { return }
+                let length = kind == .picture ? 0 : try await OwnFile.length(copy)
                 guard let session, let preview else { return }
-                let path = "/files/\(copy.lastPathComponent)"
-                preview.know(length, of: path)
-                session.add {
-                    $0.addSound(path, name: file.deletingPathExtension().lastPathComponent, length: length, at: preview.time)
-                }
+                let added = Added(
+                    path: "/files/\(copy.lastPathComponent)", name: file.deletingPathExtension().lastPathComponent,
+                    length: length)
+                if kind != .picture { preview.know(length, of: added.path) }
+                session.add { edit(&$0, added, preview.time) }
             } catch {
                 notAdded.append((file.lastPathComponent, error.localizedDescription))
             }

@@ -14,7 +14,6 @@ struct TimelineView: View {
 
     private static let titles = 104.0
     private static let ruler = 22.0
-    private static let gap = 6.0
     /// The free space before the start and after the end.
     private static let edge = 10.0
     private static let widestFrame = 12.0
@@ -48,19 +47,20 @@ struct TimelineView: View {
         let height = height(of: rows)
         ScrollView(.vertical) {
             HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: Self.gap) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in
                         HStack(spacing: 0) {
                             Text(row.title)
                             Spacer(minLength: 0)
                             switch row.kind {
+                            case .top: AddMenu(editor: editor)
                             case .captions: AddButton("Add caption") { editor.addCaption() }
                             case .sounds: AddButton("Add sound…") { Task { await editor.addSounds() } }
-                            case .scenes, .top: EmptyView()
+                            case .scenes: EmptyView()
                             }
                         }
                         .frame(height: row.lineHeight)
-                        .frame(height: row.height, alignment: .top)
+                        .frame(height: row.height + row.gap, alignment: .top)
                     }
                 }
                 .font(.callout)
@@ -103,7 +103,7 @@ struct TimelineView: View {
     }
 
     private func height(of rows: [TimelineRow]) -> Double {
-        Self.ruler + rows.map { $0.height + Self.gap }.reduce(0, +) + 8
+        Self.ruler + rows.map { $0.height + $0.gap }.reduce(0, +) + 8
     }
 
     /// While a scene is pulled at its start its end stays in place, so that the edge stays under the mouse.
@@ -119,7 +119,7 @@ struct TimelineView: View {
             Ruler(from: visible.minX, scale: axis.scale, zero: axis.zero, length: preview.times.length, fps: preview.contents.fps)
                 .frame(width: visible.width, height: Self.ruler)
                 .offset(x: visible.minX)
-            VStack(spacing: Self.gap) {
+            VStack(spacing: 0) {
                 ForEach(rows) { row in
                     ZStack(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 5).fill(.quaternary.opacity(0.4))
@@ -132,14 +132,35 @@ struct TimelineView: View {
                         }
                     }
                     .frame(height: row.height)
+                    .padding(.bottom, row.gap)
                 }
             }
             .padding(.top, Self.ruler)
+            if drag == nil { clipButtons(axis).offset(y: Self.ruler + rows[0].height + 1) }
             Moment(preview: preview) { time in
                 Playhead()
                     .offset(x: axis.x(time) - Playhead.width / 2)
                     .onChange(of: time) { follow(time) }
             }
+        }
+    }
+
+    /// The buttons that put an own clip between two scenes, before the first and after the last, as many as there is room for.
+    private func clipButtons(_ axis: Axis) -> some View {
+        let scenes = preview.times.scenes
+        var places: [(index: Int, x: Double)] = []
+        for next in 0...scenes.count {
+            let before = next > 0 ? scenes[next - 1].end : 0
+            let after = next < scenes.count ? scenes[next].start : before
+            let x = axis.x(next > 0 ? (before + after) / 2 : after)
+            let index = next < scenes.count ? preview.contents.scenes.firstIndex { $0.id == scenes[next].id } : nil
+            if x - (places.last?.x ?? -.infinity) >= ClipButton.width {
+                places.append((index ?? preview.contents.scenes.count, x))
+            }
+        }
+        return ForEach(places, id: \.index) { place in
+            ClipButton { Task { await editor.addSceneClips(at: place.index) } }
+                .offset(x: place.x - ClipButton.width / 2)
         }
     }
 
@@ -208,11 +229,11 @@ struct TimelineView: View {
         var top = Self.ruler
         for row in rows {
             if point.y >= top, point.y < top + row.height {
-                let line = Int((point.y - top) / (row.lineHeight + TimelineRow.gap))
+                let line = Int((point.y - top) / (row.lineHeight + TimelineRow.lineGap))
                 let near = row.things.filter { $0.line == line && time > $0.start - slack && time < $0.end + slack }
                 return (row, near.first { time >= $0.start && time < $0.end } ?? near.first)
             }
-            top += row.height + Self.gap
+            top += row.height + row.gap
         }
         return nil
     }
@@ -233,7 +254,7 @@ struct TimelineView: View {
 
     /// The thing at a point that can be dragged, and which part of it is there.
     private func grip(at point: CGPoint, _ rows: [TimelineRow]) -> (thing: TimelineRow.Thing, part: TimelineDrag.Part)? {
-        guard let hit = hit(at: point, rows), let thing = hit.thing, hit.row.kind != .top else { return nil }
+        guard let thing = hit(at: point, rows)?.thing else { return nil }
         let (start, end) = (Self.edge + thing.start * scale, Self.edge + thing.end * scale)
         let reach = min(8, (end - start) / 4)
         return (thing, point.x < start + reach ? .start : point.x > end - reach ? .end : .middle)
@@ -250,7 +271,7 @@ struct TimelineView: View {
 
     /// An edge moves at once. What is moved goes to its new place when it is let go.
     private func pull(_ drag: TimelineDrag) {
-        let lengths = preview.lengths ?? [:]
+        let lengths = preview.lengths(for: drag.thing.selection)
         try? session.change(group: "drag") {
             switch (drag.thing.selection, drag.part) {
             case (_, .middle): break
@@ -355,6 +376,52 @@ private struct AddButton: View {
     }
 }
 
+/// The plus beside the title of the things on top, which offers the three kinds of them.
+private struct AddMenu: View {
+    let editor: Editor
+
+    var body: some View {
+        Menu {
+            Button("Add clip…") { Task { await editor.addClips() } }
+            Button("Add picture…") { Task { await editor.addPictures() } }
+            Button("Add text") { editor.addText() }
+        } label: {
+            Label("On top", systemImage: "plus")
+                .labelStyle(.iconOnly)
+                .frame(width: 20, height: 18)
+                .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        // As quiet as the other buttons of the rows. A menu takes no colour.
+        .opacity(0.55)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("On top")
+    }
+}
+
+/// A small plus under the place between two scenes.
+private struct ClipButton: View {
+    static let width = 16.0
+
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Add your own clip as a scene…", systemImage: "plus.circle.fill")
+                .labelStyle(.iconOnly)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: Self.width, height: 14)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help("Add your own clip as a scene…")
+    }
+}
+
 /// A row with its things. Those that play at the same time stand in lines below each other.
 struct TimelineRow: Identifiable {
     struct Thing: Identifiable {
@@ -374,7 +441,8 @@ struct TimelineRow: Identifiable {
         case scenes, top, captions, sounds
     }
 
-    static let gap = 2.0
+    /// Between its lines.
+    static let lineGap = 2.0
 
     let kind: Kind
     let title: String
@@ -384,9 +452,11 @@ struct TimelineRow: Identifiable {
     private let lines: Int
 
     var id: Kind { kind }
-    var height: Double { top(of: lines) - Self.gap }
+    var height: Double { top(of: lines) - Self.lineGap }
+    /// Between it and the next row. Under the scenes are the buttons for own clips.
+    var gap: Double { kind == .scenes ? 16 : 6 }
 
-    func top(of line: Int) -> Double { Double(line) * (lineHeight + Self.gap) }
+    func top(of line: Int) -> Double { Double(line) * (lineHeight + Self.lineGap) }
 
     private init(_ kind: Kind, _ title: String, _ color: Color, lineHeight: Double, _ things: [Thing]) {
         self.kind = kind
@@ -421,7 +491,12 @@ struct TimelineRow: Identifiable {
             TimelineRow(
                 .scenes, "Scenes", .blue, lineHeight: 26,
                 things(times.scenes, contents.scenes, Selection.scene, \.name, cuts: { ($0.cutStart, $0.cutEnd) })),
-            TimelineRow(.top, "On top", .purple, lineHeight: 18, things(times.top, contents.top, Selection.top, \.name)),
+            TimelineRow(
+                .top, "On top", .purple, lineHeight: 18,
+                things(times.top, contents.top, Selection.top, \.name) { thing in
+                    let length = thing.type == .clip ? thing.file.flatMap { preview.clipLengths[$0] } : nil
+                    return (thing.cutStart, max(0, (length ?? 0) - thing.cutStart - (thing.to - thing.from)))
+                }),
             TimelineRow(
                 .captions, "Captions", .orange, lineHeight: 18,
                 things(times.captions, contents.captions, Selection.caption, \.text)),
@@ -432,12 +507,6 @@ struct TimelineRow: Identifiable {
                     ? []
                     : things(times.sounds, contents.sounds, Selection.sound, \.name, cuts: { ($0.cutStart, $0.cutEnd) })),
         ]
-    }
-}
-
-extension Top {
-    fileprivate var name: String {
-        text ?? file.map { URL(filePath: $0).deletingPathExtension().lastPathComponent } ?? ""
     }
 }
 
