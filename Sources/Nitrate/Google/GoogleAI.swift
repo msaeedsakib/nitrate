@@ -11,6 +11,14 @@ struct GoogleProblem: LocalizedError {
     var errorDescription: String? { reason }
 }
 
+/// A voice for voice-overs.
+struct Voice: Encodable {
+    let id: String
+    let name: String
+    /// Whether the user made it.
+    let own: Bool
+}
+
 /// The calls to Google AI Studio. The key goes into a header and never into an address, so that it is in no log.
 final class GoogleAI: Sendable {
     // The shared session would write its requests to disk, and the key with them.
@@ -48,7 +56,65 @@ final class GoogleAI: Sendable {
         return names
     }
 
+    // MARK: Voices
+
+    /// All voices, the user's own first. That is the order Google lists them in.
+    func voices() async throws -> [Voice] {
+        struct Page: Decodable {
+            struct Listed: Decodable {
+                var id: String
+                var display_name: String?
+                var type: String
+            }
+            var voices: [Listed]?
+            var next_page_token: String?
+        }
+        var voices: [Voice] = []
+        var next: String?
+        repeat {
+            var query = [URLQueryItem(name: "page_size", value: "1000")]
+            if let next { query.append(URLQueryItem(name: "page_token", value: next)) }
+            let url = address.appending(path: "v1beta/voices").appending(queryItems: query)
+            let page = try await answer(to: URLRequest(url: url), as: Page.self)
+            voices += (page.voices ?? []).map { Voice(id: $0.id, name: $0.display_name ?? $0.id, own: $0.type != "prebuilt") }
+            next = page.next_page_token
+        } while next?.isEmpty == false
+        return voices
+    }
+
+    /// Makes a voice from a description. It stays in the user's Google account.
+    func makeVoice(_ name: String, description: String, with model: String) async throws -> Voice {
+        struct Order: Encodable {
+            struct Prompt: Encodable { let input: String }
+            struct Wanted: Encodable {
+                let type = "prompted"
+                let model: String
+                let display_name: String
+                let prompted: Prompt
+            }
+            let store = true
+            let voice: Wanted
+        }
+        struct Made: Decodable { var id: String }
+        let order = Order(voice: .init(model: model, display_name: name, prompted: .init(input: description)))
+        let made = try await answer(to: call("voices", with: order), as: Made.self)
+        return Voice(id: made.id, name: name, own: true)
+    }
+
     // MARK: Interactions
+
+    /// The words of a sound with the times Google gives them.
+    func words(in sound: MediaRequest.Input, with model: String) async throws -> [Word] {
+        let request = MediaRequest(
+            model: model, inputs: [sound],
+            settings: ["transcription_config": ["mode": ["type": "verbatim", "timestamp_granularities": ["word"]]]])
+        let content = try await content(of: send(request, inBackground: false)) ?? []
+        let words = content.flatMap { $0.annotations ?? [] }.compactMap(\.word)
+        guard !words.isEmpty || content.allSatisfy({ $0.text?.isBlank != false }) else {
+            throw GoogleProblem(reason: "Google gave the words without their times.", refused: true)
+        }
+        return words
+    }
 
     /// Has something made and waits for it.
     func make(_ request: MediaRequest) async throws -> Data {
@@ -70,19 +136,24 @@ final class GoogleAI: Sendable {
     }
 
     private func send(_ request: MediaRequest, inBackground: Bool) async throws -> Interaction {
-        // Google can take minutes for an answer.
-        var call = URLRequest(url: address.appending(path: "v1beta/interactions"), timeoutInterval: 300)
-        call.httpMethod = "POST"
-        call.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        call.httpBody = try JSONEncoder().encode(InteractionBody(request, inBackground: inBackground))
-        return try await answer(to: call, as: Interaction.self)
+        try await answer(
+            to: call("interactions", with: InteractionBody(request, inBackground: inBackground)), as: Interaction.self)
     }
 
-    /// The first picture, clip or sound of an answer, or nothing when it is not finished.
-    private func result(of interaction: Interaction) async throws -> Data? {
+    private func call(_ path: String, with body: some Encodable) throws -> URLRequest {
+        // Google can take minutes for an answer.
+        var call = URLRequest(url: address.appending(path: "v1beta/\(path)"), timeoutInterval: 300)
+        call.httpMethod = "POST"
+        call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        call.httpBody = try JSONEncoder().encode(body)
+        return call
+    }
+
+    /// What the model gave, or nothing when it is not finished.
+    private func content(of interaction: Interaction) throws -> [Interaction.Part]? {
         switch interaction.status {
         case "in_progress", "queued": return nil
-        case "completed": break
+        case "completed": return (interaction.steps ?? []).flatMap(\.content)
         default:
             let reasons = (interaction.errors ?? []).compactMap(\.message)
             throw GoogleProblem(
@@ -90,9 +161,13 @@ final class GoogleAI: Sendable {
                     ? "Google ended with the status \"\(interaction.status)\" and gave no reason." : reasons.joined(separator: " "),
                 refused: true)
         }
-        let content = (interaction.steps ?? []).flatMap(\.content)
+    }
+
+    /// The first picture, clip or sound of an answer, or nothing when it is not finished.
+    private func result(of interaction: Interaction) async throws -> Data? {
+        guard let content = try content(of: interaction) else { return nil }
         for part in content {
-            if let data = part.data { return data }
+            if let file = part.file { return file }
             if let file = part.uri?.firstMatch(of: /files\/([\w-]+)/)?.1 { return try await download(String(file)) }
         }
         // A model that does not want to make something says so.
@@ -151,20 +226,25 @@ private struct InteractionBody: Encodable {
     struct Part: Encodable {
         let type: String
         var text: String?
+        var annotations: [[String: String]]?
         var mime_type: String?
         var data: Data?
+        var content: [Part]?
     }
 
     let model: String
     let input: [Part]
-    let response_format: [String: Value]
+    let response_format: [String: Value]?
     let generation_config: Value?
     let background: Bool
 
     init(_ request: MediaRequest, inBackground: Bool) {
         model = request.model
-        input = request.inputs.map { Part(type: $0.type, mime_type: $0.mimeType, data: $0.data) }
-            + [Part(type: "text", text: request.text)]
+        let mood = request.mood.map { [["type": "speech_metadata", "style": $0]] }
+        let parts = request.inputs.map { Part(type: $0.type, mime_type: $0.mimeType, data: $0.data) }
+            + (request.text.map { [Part(type: "text", text: $0, annotations: mood)] } ?? [])
+        // Google's docs give a mood only within a step.
+        input = mood == nil ? parts : [Part(type: "user_input", content: parts)]
         response_format = request.format
         generation_config = request.settings
         background = inBackground
@@ -190,8 +270,34 @@ private struct Interaction: Decodable {
 
     struct Part: Decodable {
         let text: String?
+        let annotations: [Annotation]?
+        let mime_type: String?
+        let sample_rate: Int?
+        let channels: Int?
         let data: Data?
         let uri: String?
+
+        /// The data as a file. A sound can come as bare samples, which only its type says.
+        var file: Data? {
+            guard let data, let type = mime_type?.lowercased(), type.hasPrefix("audio/l16") else { return data }
+            let rate = sample_rate ?? type.firstMatch(of: /rate=(\d+)/).flatMap { Int($0.1) } ?? 24000
+            return .wav(data, rate: rate, channels: channels ?? 1)
+        }
+    }
+
+    struct Annotation: Decodable {
+        let type: String
+        let text: String?
+        let start_offset: String?
+        let end_offset: String?
+
+        /// Times come as `1.25s`.
+        var word: Word? {
+            guard type == "word_info", let text, let start = start_offset.flatMap({ Double($0.dropLast()) }),
+                let end = end_offset.flatMap({ Double($0.dropLast()) })
+            else { return nil }
+            return Word(text: text, start: start, end: end)
+        }
     }
 
     struct Fault: Decodable {

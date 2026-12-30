@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The tools that have Google make parts of a video.
 extension AgentTools {
-    private struct Made: Encodable {
+    struct Made: Encodable {
         let path: String
     }
 
@@ -96,7 +96,7 @@ extension AgentTools {
                     throw ToolProblem(message: "`start` and `change` cannot be given together. Nothing was made.")
                 }
             var request = clip(google, text, input, task: task, seconds: seconds, total: seconds)
-            request.format["aspect_ratio"] = shape == .vertical ? "9:16" : "16:9"
+            request.format?["aspect_ratio"] = shape == .vertical ? "9:16" : "16:9"
 
             progress.report(0, "Google is making the clip")
             return .json(Made(path: try await model.media.makeInBackground(request, name: name, for: video.id).path))
@@ -119,11 +119,7 @@ extension AgentTools {
                 ], required: ["clip", "description", "seconds"])
         ) { arguments, progress in
             let google = try await ready(.clips, model)
-            let path: String = try arguments.required("clip")
-            let file = try file(path)
-            guard let video = model.library.videos.first(where: { $0.holds(file) }) else {
-                throw ToolProblem(message: "\(path) is not in the folder of a video in Nitrate. Nothing was made.")
-            }
+            let (file, video) = try file(arguments.required("clip"), in: model.library)
             let text: String = try arguments.required("description")
             let seconds = try arguments.seconds(extensions, "A clip can be extended by")
             let input = try await MediaRequest.Input.read(file, as: .movie)
@@ -195,7 +191,7 @@ extension AgentTools {
     private static let shortestMusic = 45
 
     /// The model for a kind of media, or the reason why nothing can be made.
-    private static func ready(_ kind: ModelKind, _ model: AppModel) async throws -> String {
+    static func ready(_ kind: ModelKind, _ model: AppModel) async throws -> String {
         await model.models.load()
         if let why = model.models.why(kind) { throw ToolProblem(message: "\(why) Nothing was made.") }
         return model.models.model(for: kind)!
@@ -220,6 +216,15 @@ extension AgentTools {
         return file
     }
 
+    /// A file in the folder of any video, and that video.
+    static func file(_ path: String, in library: Library) throws -> (URL, Video) {
+        let file = try file(path)
+        guard let video = library.videos.first(where: { $0.holds(file) }) else {
+            throw ToolProblem(message: "\(path) is not in the folder of a video in Nitrate. Nothing was made.")
+        }
+        return (file, video)
+    }
+
     private static func file(_ path: String) throws -> URL {
         guard FileManager.default.fileExists(atPath: path) else {
             throw ToolProblem(message: "\(path) does not exist. Nothing was made.")
@@ -241,7 +246,7 @@ extension AgentTools {
         The call waits until it is finished, which can take some minutes. When the call breaks off, the work goes on, and \
         get_video gives the path later.
         """
-    private static let mediaName: Value = [
+    static let mediaName: Value = [
         "type": "string", "description": "The file's name, without an ending. When it is taken, the file gets a number.",
     ]
 
@@ -255,7 +260,7 @@ extension AgentTools {
 
 extension Arguments {
     /// The name for a piece of media. An ending is taken off, since the file gets that of its real type.
-    fileprivate func mediaName() throws -> String {
+    func mediaName() throws -> String {
         let given: String = try required("name")
         let name = given.replacing(/\.(png|jpe?g|webp|mp4|mov|wav|mp3|m4a)$/.ignoresCase(), with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)

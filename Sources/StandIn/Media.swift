@@ -72,12 +72,38 @@ extension StandIn {
             let sample = Int16(16000 * sin(Double(index) * 2 * .pi * 440 / 48000)).littleEndian
             return [sample, sample]
         }.withUnsafeBytes { Data($0) }
-        func number(_ value: Int, _ size: Int) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0.prefix(size)) } }
-        let size = seconds * second.count
-        let format = number(1, 2) + number(2, 2) + number(48000, 4) + number(192000, 4) + number(4, 2) + number(16, 2)
-        var file = Data("RIFF".utf8) + number(36 + size, 4) + Data("WAVEfmt ".utf8) + number(16, 4) + format
-        file += Data("data".utf8) + number(size, 4)
+        var file = header(size: seconds * second.count, rate: 48000, channels: 2)
         for _ in 0..<seconds { file += second }
         return file
+    }
+
+    /// Bare samples, 24,000 a second, with a tone of 0.3 seconds for each word, 0.1 seconds between them and 0.5 seconds
+    /// after a sentence. The times are as Google hears them: a word after such a pause seems to begin 0.36 seconds earlier.
+    static func speech(_ text: String) -> (samples: Data, words: [[String: String]]) {
+        var samples: [Int16] = []
+        var words: [[String: String]] = []
+        var early = 0.0
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            let start = Double(samples.count) / 24000
+            samples += (0..<7200).map { Int16(16000 * cos(Double($0) * 2 * .pi * 220 / 24000)) }
+            words.append([
+                "type": "word_info", "text": String(word), "start_offset": String(format: "%.3fs", start - early),
+                "end_offset": String(format: "%.3fs", start + 0.3),
+            ])
+            let endsSentence = word.last.map { ".!?".contains($0) } ?? false
+            samples += [Int16](repeating: 0, count: endsSentence ? 12000 : 2400)
+            early = endsSentence ? 0.36 : 0
+        }
+        return (samples.withUnsafeBytes { Data($0) }, words)
+    }
+
+    /// What a WAV file with samples of 16 bits begins with.
+    static func header(size: Int, rate: Int, channels: Int) -> Data {
+        func number(_ value: Int, _ size: Int) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0.prefix(size)) } }
+        let frame = channels * 2
+        var header = Data("RIFF".utf8) + number(36 + size, 4) + Data("WAVEfmt ".utf8) + number(16, 4)
+        header += number(1, 2) + number(channels, 2) + number(rate, 4) + number(rate * frame, 4)
+        header += number(frame, 2) + number(16, 2) + Data("data".utf8) + number(size, 4)
+        return header
     }
 }

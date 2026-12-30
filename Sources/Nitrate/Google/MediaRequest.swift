@@ -13,17 +13,19 @@ struct MediaRequest: Sendable {
     }
 
     let model: String
-    let text: String
+    var text: String?
+    /// How the text is spoken.
+    var mood: String?
     var inputs: [Input] = []
-    /// What comes back, `response_format` in the Interactions API.
-    var format: [String: Value]
+    /// What comes back, `response_format` in the Interactions API. Without it, text.
+    var format: [String: Value]?
     /// `generation_config` there.
     var settings: Value?
 }
 
 extension MediaRequest.Input {
     /// Google takes requests of up to 100 MB, and a file gets a third larger on the way.
-    private static let largest = 70_000_000
+    static let largest = 70_000_000
 
     /// Reads a picture or a clip.
     @concurrent
@@ -42,6 +44,18 @@ extension MediaRequest.Input {
 }
 
 extension Data {
+    /// A WAV file of bare samples with 16 bits each.
+    static func wav(_ samples: Data, rate: Int, channels: Int) -> Data {
+        func number(_ value: Int, _ size: Int) -> Data {
+            Swift.withUnsafeBytes(of: value.littleEndian) { Data($0.prefix(size)) }
+        }
+        let frame = channels * 2
+        var file = Data("RIFF".utf8) + number(36 + samples.count, 4) + Data("WAVEfmt ".utf8) + number(16, 4)
+        file += number(1, 2) + number(channels, 2) + number(rate, 4) + number(rate * frame, 4)
+        file += number(frame, 2) + number(16, 2) + Data("data".utf8) + number(samples.count, 4)
+        return file + samples
+    }
+
     /// How the name of a picture, clip or sound in one of the formats Google gives ends.
     var mediaEnding: String? {
         func holds(_ text: String, at start: Int) -> Bool { dropFirst(start).starts(with: Data(text.utf8)) }
