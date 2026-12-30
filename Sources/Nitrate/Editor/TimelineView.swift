@@ -15,6 +15,7 @@ struct TimelineView: View {
     /// The zoom when a pinch began, where the pointer is in that part, and the moment that is there.
     @Local private var pinched: (zoom: Double, place: Double, time: Double)?
     let editor: Editor
+    let session: EditSession
     let preview: Preview
     let tallest: Double
 
@@ -91,7 +92,7 @@ struct TimelineView: View {
         let start = max(Self.edge + thing.start * scale, visible.minX - 20)
         let end = min(Self.edge + thing.end * scale, visible.maxX + 20)
         if end > start {
-            let isSelected = editor.selection == thing.selection
+            let isSelected = session.selection == thing.selection
             Text(thing.name)
                 .font(.caption)
                 .lineLimit(1)
@@ -110,7 +111,7 @@ struct TimelineView: View {
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction {
                     preview.jump(to: thing.start)
-                    editor.selection = thing.selection
+                    session.selection = thing.selection
                 }
                 .offset(x: start, y: row.top(of: thing.line))
         }
@@ -125,7 +126,7 @@ struct TimelineView: View {
             if point.y >= top, point.y < top + row.height {
                 let slack = 3 / scale
                 let near = row.things.filter { $0.line == line && time > $0.start - slack && time < $0.end + slack }
-                editor.selection = (near.first { time >= $0.start && time < $0.end } ?? near.first)?.selection
+                session.selection = (near.first { time >= $0.start && time < $0.end } ?? near.first)?.selection
                 return
             }
             top += row.height + Self.gap

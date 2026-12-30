@@ -3,7 +3,11 @@ import Foundation
 /// The video that is open in the editor.
 @MainActor @Observable
 final class Editor {
+    private static let resolutionKey = "previewResolution"
+
     let video: UUID
+    /// Nothing when the video could not be opened.
+    private(set) var session: EditSession?
     private(set) var preview: Preview?
     /// That of the version before, which shows until the new one has drawn its first picture.
     private(set) var leaving: Preview?
@@ -11,39 +15,62 @@ final class Editor {
     private(set) var isReady = false
     /// Why the video could not be opened.
     private(set) var problem: String?
-    var selection: Selection?
+    /// The one last used, also for the next video.
+    var resolution: Resolution {
+        didSet {
+            preview?.resolution = resolution
+            model?.places.preferences.set(resolution.rawValue, forKey: Self.resolutionKey)
+        }
+    }
     /// How many times longer than its place the timeline is.
     private(set) var zoom = 1.0
     /// The timeline sets it, since it depends on its width.
     var largestZoom = 1.0
 
-    init(video: UUID) {
+    @ObservationIgnored private weak var model: AppModel?
+
+    init(video: UUID, model: AppModel) {
         self.video = video
+        self.model = model
+        resolution = model.places.preferences.string(forKey: Self.resolutionKey).flatMap(Resolution.init) ?? .full
+        takeVersion()
     }
 
-    /// Shows a version. When there was one before, the new one shows at the same time.
-    func open(_ folder: URL) async {
+    /// Takes the contents of the current version, at first and whenever it is another one.
+    func takeVersion() {
+        guard let model else { return }
         do {
-            var contents = try Contents.read(folder)
-            contents.giveIDs()
-            let new = Preview(folder: folder, contents: contents)
-            if let old = preview {
-                old.pause()
-                new.resolution = old.resolution
-                new.jump(to: old.time)
-                leaving?.close()
-                leaving = old
+            if let session {
+                try session.startAnew()
+            } else {
+                let new = try EditSession(video: video, library: model.library)
+                new.changed = { [weak self] in self?.preview?.show($0) }
+                new.written = { [weak model, video] in model?.pictures.edited(video) }
+                new.notWritten = { [weak model] in model?.notSaved = $0 }
+                session = new
             }
-            preview = new
             problem = nil
-            if let selected = selection, !contents.has(selected) { selection = nil }
-            await new.ready()
-            isReady = true
         } catch {
+            session = nil
             problem = error.localizedDescription
-            preview?.close()
-            preview = nil
         }
+    }
+
+    /// Shows the version, whose folder is given. When there was one before, the new one shows at the same time.
+    func open(_ folder: URL) async {
+        guard let session else { return closePreviews() }
+        let new = Preview(folder: folder, contents: session.contents)
+        new.resolution = resolution
+        if let old = preview {
+            old.pause()
+            new.jump(to: old.time)
+            leaving?.close()
+            leaving = old
+        }
+        preview = new
+        await new.ready()
+        guard preview === new else { return }
+        isReady = true
         leaving?.close()
         leaving = nil
     }
@@ -55,20 +82,16 @@ final class Editor {
     func zoomIn() { zoom(to: zoom * 1.5) }
     func zoomOut() { zoom(to: zoom / 1.5) }
 
+    /// Writes the last edits as well.
     func close() {
+        session?.save()
+        if session?.isEdited == true { model?.pictures.refresh(video) }
+        closePreviews()
+    }
+
+    private func closePreviews() {
         preview?.close()
         leaving?.close()
         (preview, leaving) = (nil, nil)
-    }
-}
-
-extension Contents {
-    fileprivate func has(_ thing: Selection) -> Bool {
-        switch thing {
-        case .scene(let id): scenes.contains { $0.id == id }
-        case .sound(let id): sounds.contains { $0.id == id }
-        case .caption(let id): captions.contains { $0.id == id }
-        case .top(let id): top.contains { $0.id == id }
-        }
     }
 }

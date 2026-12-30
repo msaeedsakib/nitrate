@@ -215,6 +215,40 @@ final class HandOverTests {
         #expect(try Contents.read(folders[1]).scenes[0].length == 2)
     }
 
+    @Test func anAgentThatStartedBeforeTheUserWentBackIsRefused() async throws {
+        let (id, first) = try makeWork()
+        try await handOver(id, first)
+        try await handOver(id, model.library.startWork(id))
+        let folder = try model.library.startWork(id)
+        try change(folder, length: 2)
+        try model.library.goBack(id, to: 1)
+
+        let after = model.library.video(id)
+        let problem = await #expect(throws: ToolProblem.self) { try await self.handOver(id, folder) }
+        #expect(problem?.message.contains("or the user went back to an older version") == true)
+        #expect(after?.current == 3)
+        #expect(model.library.video(id) == after)
+    }
+
+    @Test func undoStartsAnewAfterAHandOver() async throws {
+        let (id, first) = try makeWork()
+        try await handOver(id, first)
+        let editor = Editor(video: id, model: model)
+        model.editor = editor
+        let session = try #require(editor.session)
+        let folder = try model.library.startWork(id)
+        try change(folder, length: 2)
+        session.change { $0.captions[0].text = "You press C2." }
+        #expect(session.canUndo)
+        try await handOver(id, folder)
+
+        #expect(!session.canUndo)
+        let merged = try Contents.read(#require(model.library.currentFolder(id)))
+        #expect(session.contents == merged)
+        #expect(merged.captions[0].text == "You press C2.")
+        #expect(merged.scenes[0].length == 2)
+    }
+
     @Test func theVersionBeforeAChangeIsKept() async throws {
         let (id, first) = try makeWork()
         try await handOver(id, first)

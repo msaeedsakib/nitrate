@@ -3,6 +3,7 @@ import SwiftUI
 /// The fields of a video, or of a new one that is created with a button. A video that is there saves every change by itself.
 struct VideoFields: View {
     @Environment(AppModel.self) private var model
+    @Local private var deletion: Deletion?
     let video: UUID?
     let channel: String?
 
@@ -14,12 +15,39 @@ struct VideoFields: View {
     var body: some View {
         Group {
             if let video = video.flatMap(model.library.video) {
-                StoredVideo(video: video).id(video.id)
+                StoredVideo(video: video)
+                    .id(video.id)
+                    .navigationTitle(video.name)
+                    .toolbar {
+                        Button("Delete video…", systemImage: "trash") {
+                            deletion = Deletion(name: video.name) { try await model.library.delete(video.id) }
+                        }
+                    }
+                    .asks(for: $deletion)
             } else if video == nil {
                 UncreatedVideo()
             }
         }
         .toolbar { BackToVideos() }
+    }
+}
+
+/// The same fields over the editor of a video that is made.
+struct VideoDetails: View {
+    @Environment(\.dismiss) private var dismiss
+    let video: Video
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Video details").font(.headline).padding(.top, 16)
+            StoredVideo(video: video)
+            Divider()
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(16)
+        }
+        .frame(width: 560, height: 650)
     }
 }
 
@@ -84,7 +112,6 @@ private struct StoredVideo: View {
     /// What stands in the name's field while it is typed in, and the name from before, which comes back when it is emptied.
     @Local private var typed: (name: String, before: String)?
     @Local private var failure: String?
-    @Local private var deletion: Deletion?
     let video: Video
 
     private var name: Binding<String> {
@@ -107,13 +134,6 @@ private struct StoredVideo: View {
             add: { model.add($0, to: video.id) },
             remove: { file in attempt { try model.library.removeFile(file.lastPathComponent, from: video.id) } }
         )
-        .navigationTitle(video.name)
-        .toolbar {
-            Button("Delete video…", systemImage: "trash") {
-                deletion = Deletion(name: video.name) { try await model.library.delete(video.id) }
-            }
-        }
-        .asks(for: $deletion)
         .alert("Couldn’t save your changes", because: $failure)
         .onDisappear { model.notCopied[video.id] = nil }
     }

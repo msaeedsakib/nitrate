@@ -3,6 +3,10 @@ import SwiftUI
 /// A video that is made: its picture, its timeline, and at the side what can be changed.
 struct EditorPage: View {
     @Environment(AppModel.self) private var model
+    @Local private var showsVersions = false
+    @Local private var showsDetails = false
+    /// Why the video could not go back to a version.
+    @Local private var failure: String?
     let video: Video
 
     private var editor: Editor? {
@@ -14,19 +18,32 @@ struct EditorPage: View {
             if let problem = editor?.problem {
                 ContentUnavailableView(
                     "Couldn’t open the video", systemImage: "exclamationmark.triangle", description: Text(problem))
-            } else if let editor, let preview = editor.preview {
-                OpenVideo(editor: editor, preview: preview).opacity(editor.isReady ? 1 : 0)
+            } else if let editor, let session = editor.session, let preview = editor.preview {
+                OpenVideo(editor: editor, session: session, preview: preview).opacity(editor.isReady ? 1 : 0)
             } else {
                 Color.clear
             }
         }
         .navigationTitle(video.name)
-        .toolbar { BackToVideos() }
+        .toolbar {
+            BackToVideos()
+            ToolbarItemGroup {
+                Button("Earlier versions", systemImage: "clock.arrow.circlepath") { showsVersions.toggle() }
+                    .help("Earlier versions")
+                    .popover(isPresented: $showsVersions, arrowEdge: .bottom) {
+                        EarlierVersions(versions: video.earlierVersions, goBack: goBack)
+                    }
+                Button("Video details", systemImage: "info.circle") { showsDetails = true }
+                    .help("Video details")
+            }
+        }
+        .sheet(isPresented: $showsDetails) { VideoDetails(video: video) }
+        .alert("Couldn’t go back to this version", because: $failure)
         .task(id: model.library.currentFolder(video.id)) {
             guard let folder = model.library.currentFolder(video.id) else { return }
             if editor == nil {
                 model.editor?.close()
-                model.editor = Editor(video: video.id)
+                model.editor = Editor(video: video.id, model: model)
             }
             await editor?.open(folder)
         }
@@ -36,11 +53,17 @@ struct EditorPage: View {
             model.editor = nil
         }
     }
+
+    private func goBack(to number: Int) {
+        showsVersions = false
+        do { try model.library.goBack(video.id, to: number) } catch { failure = error.localizedDescription }
+    }
 }
 
 private struct OpenVideo: View {
     @FocusState private var hasKeys: Bool
     let editor: Editor
+    let session: EditSession
     let preview: Preview
 
     var body: some View {
@@ -62,7 +85,7 @@ private struct OpenVideo: View {
                             .lineLimit(3)
                             .padding(.horizontal, 16)
                         }
-                        PlayBar(preview: preview)
+                        PlayBar(editor: editor, preview: preview)
                     }
                     .contentShape(.rect)
                     .simultaneousGesture(takeKeys)
@@ -85,8 +108,10 @@ private struct OpenVideo: View {
                         .background { Color.clear.contentShape(.rect).gesture(takeKeys) }
                 }
                 Divider()
-                TimelineView(editor: editor, preview: editor.leaving ?? preview, tallest: place.size.height * 0.45)
-                    .simultaneousGesture(takeKeys)
+                TimelineView(
+                    editor: editor, session: session, preview: editor.leaving ?? preview, tallest: place.size.height * 0.45
+                )
+                .simultaneousGesture(takeKeys)
             }
         }
         .background {
@@ -174,7 +199,8 @@ struct Moment<Content: View>: View {
 }
 
 private struct PlayBar: View {
-    @Bindable var preview: Preview
+    @Bindable var editor: Editor
+    let preview: Preview
 
     var body: some View {
         HStack {
@@ -191,7 +217,7 @@ private struct PlayBar: View {
             .font(.title2)
             .frame(width: 32, height: 32)
             .help(preview.playing ? "Pause" : "Play")
-            Picker("Preview resolution", selection: $preview.resolution) {
+            Picker("Preview resolution", selection: $editor.resolution) {
                 Text("Full").tag(Resolution.full)
                 Text("Half").tag(Resolution.half)
                 Text("Quarter").tag(Resolution.quarter)

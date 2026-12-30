@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
+        window.edits = { [model] in model.editor?.session }
         window.makeKeyAndOrderFront(nil)
         Task { await model.agentServer.start(AgentTools.all(model)) }
     }
@@ -62,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
         return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model.editor?.close()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

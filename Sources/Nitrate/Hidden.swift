@@ -129,10 +129,12 @@ enum Hidden {
         NSApp.orderedWindows.filter { $0.isVisible && $0.canBecomeKey && $0.sheetParent == nil }
     }
 
-    /// The window that takes the commands: a dialog or sheet comes before the window it belongs to.
+    /// The window that takes the commands: a dialog, sheet or popover comes before the window it belongs to.
     fileprivate static var front: NSWindow? {
         var window = broughtToFront?.isVisible == true ? broughtToFront : windows.first
-        while let sheet = window?.attachedSheet { window = sheet }
+        while let above = window?.attachedSheet ?? window?.childWindows?.last(where: { $0.isVisible && $0.canBecomeKey }) {
+            window = above
+        }
         return window
     }
 
@@ -155,6 +157,8 @@ enum Hidden {
             }
             openMenu = nil
             menu.performActionForItem(at: item)
+        case "appearance":
+            NSApp.appearance = NSAppearance(named: rest == "dark" ? .darkAqua : .aqua)
         case "reopen":
             _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
         case "quit":
@@ -238,6 +242,7 @@ enum Hidden {
         "return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7f}"), "escape": (53, "\u{1b}"),
         "left": (123, "\u{f702}"), "right": (124, "\u{f703}"), "down": (125, "\u{f701}"), "up": (126, "\u{f700}"),
         "forwarddelete": (117, "\u{f728}"), "home": (115, "\u{f729}"), "end": (119, "\u{f72b}"),
+        "z": (6, "z"),
     ]
 
     private static func key(_ window: NSWindow, _ words: String) -> String? {
@@ -253,12 +258,18 @@ enum Hidden {
 
     private static func press(_ window: NSWindow, _ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            guard
-                let event = NSEvent.keyEvent(
-                    with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
-            else { continue }
+            var event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+            if flags.contains(.command), code != 0,
+                let real = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type == .keyDown)
+            {
+                // The menu takes Shift-Command-Z for Command-Z when the event is not made as the keyboard makes it.
+                real.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+                event = NSEvent(cgEvent: real)
+            }
+            guard let event else { continue }
             if flags.contains(.command) {
                 if type == .keyDown, !window.performKeyEquivalent(with: event) {
                     NSApp.mainMenu?.performKeyEquivalent(with: event)
@@ -455,6 +466,6 @@ extension NSApplication {
 
     @objc fileprivate func hidden_keyWindow() -> NSWindow? { Hidden.front }
 
-    @objc fileprivate func hidden_mainWindow() -> NSWindow? { Hidden.front.map { $0.sheetParent ?? $0 } }
+    @objc fileprivate func hidden_mainWindow() -> NSWindow? { Hidden.front.map { $0.sheetParent ?? $0.parent ?? $0 } }
 }
 #endif

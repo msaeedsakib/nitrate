@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The bar at the left and the chosen page beside it.
 struct MainWindow: View {
-    let model: AppModel
+    @Bindable var model: AppModel
 
     var body: some View {
         NavigationSplitView {
@@ -12,6 +12,7 @@ struct MainWindow: View {
             PageView(page: model.page)
         }
         .frame(minWidth: 860, minHeight: 560)
+        .alert("Couldn’t save your changes", because: $model.notSaved)
         .environment(model)
     }
 }
