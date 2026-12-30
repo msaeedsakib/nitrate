@@ -1,5 +1,10 @@
 import Foundation
 
+extension String {
+    /// Without what the name of a file or folder cannot have.
+    var asFileName: String { replacing(/^\.|[\/:]/, with: "-") }
+}
+
 extension URL {
     /// Puts something here, or, when the name is taken, under the first free one with a number at the end. Gives back where
     /// it is.

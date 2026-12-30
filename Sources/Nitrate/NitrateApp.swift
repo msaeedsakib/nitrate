@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
         window.edits = { [model] in model.editor?.session }
         window.makeKeyAndOrderFront(nil)
+        model.line.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
     }
 

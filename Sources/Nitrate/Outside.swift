@@ -44,11 +44,13 @@ enum Outside {
         return await answer(of: panel) == .OK ? panel.url : nil
     }
 
+    /// Asks for the place of an MP4 file. The window also asks whether a file that is already there may be replaced.
     static func choosePlace(name: String, folder: URL) async -> URL? {
         #if DEBUG
         if Hidden.isOn { return Hidden.answer("choosePlace \(folder.appending(path: name).path)").first }
         #endif
         let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = name
         panel.directoryURL = folder
         return await answer(of: panel) == .OK ? panel.url : nil
