@@ -73,9 +73,11 @@ final class JobLine {
 
     // MARK: Changing the line
 
-    /// Saves the video as it is now. A failed save of the same video is taken off.
+    /// Saves the video as it is now. A failed save of the same video is taken off. Only a file that is there already is
+    /// replaced, not one that comes there while the save waits, since the user was not asked about that one.
     @discardableResult
     func save(_ video: UUID, to place: URL, keepsExisting: Bool = false) throws -> Job {
+        let keepsExisting = keepsExisting || !FileManager.default.fileExists(atPath: place.path)
         let failed = jobs.filter { $0.video == video && $0.type == .save && $0.state == .failed }
         let job = try add(
             Job(type: .save, video: video, place: place, keepsExisting: keepsExisting), replacing: failed)

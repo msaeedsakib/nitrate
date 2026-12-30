@@ -91,6 +91,23 @@ final class JobLineTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: places.support.appending(path: "jobs").path).isEmpty)
     }
 
+    /// The Mac's save window asks only about a file that is there when the user chooses the place.
+    @Test func aSaveReplacesOnlyAFileTheUserWasAskedAbout() async throws {
+        let video = try makeVideo(strip(0.1))
+        let line = JobLine(places: places, library: library)
+        try line.save(video, to: place("1.mp4"))
+        try change(video, to: strip(0.2))
+        try line.save(video, to: place("1.mp4"))
+        try await wait { line.jobs.isEmpty }
+        #expect(try files == ["1 2.mp4", "1.mp4"])
+        #expect(try await length(of: "1.mp4") == 0.1)
+
+        try line.save(video, to: place("1.mp4"))
+        try await wait { line.jobs.isEmpty }
+        #expect(try files == ["1 2.mp4", "1.mp4"])
+        #expect(try await length(of: "1.mp4") == 0.2)
+    }
+
     @Test func anEditAfterTheSaveIsNotInTheFile() async throws {
         let model = AppModel(places: places)
         library = model.library
