@@ -3,6 +3,9 @@ import Foundation
 extension String {
     /// Without what the name of a file or folder cannot have.
     var asFileName: String { replacing(/^\.|[\/:]/, with: "-") }
+
+    /// Pages use the names of files as addresses, where these characters mean something else.
+    var asAddress: String { replacing(/[%#?]/, with: "-") }
 }
 
 extension URL {

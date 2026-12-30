@@ -40,8 +40,7 @@ extension Library {
         let original = try URL(resolvingAliasFileAt: file, options: [.withoutUI, .withoutMounting])
         if try original.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true { throw Folder() }
 
-        // Pages use the name as an address, where these characters mean something else.
-        let name = file.lastPathComponent.replacing(/[%#?]/, with: "-")
+        let name = file.lastPathComponent.asAddress
         let copy = try folder.appending(path: name).withFreeName { try disk.copyItem(at: original, to: $0) }
         // A locked original gives a locked copy, whose permissions cannot be set.
         try disk.setAttributes([.immutable: false], ofItemAtPath: copy.path)

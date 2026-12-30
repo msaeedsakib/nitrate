@@ -16,7 +16,9 @@ struct NitrateApp: App {
     var body: some Scene {
         Settings { EmptyView() }
             .commands {
-                CommandGroup(replacing: .appSettings) {}
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…") { delegate.showSettings() }.keyboardShortcut(",")
+                }
                 // macOS adds Close to the File menu, which is there only when it has an item of the app.
                 CommandGroup(replacing: .newItem) {
                     Button("New video") { delegate.show(.newVideo(channel: nil)) }.keyboardShortcut("n")
@@ -52,6 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     let model = AppModel(places: .current)
     private lazy var window = AppWindow(
         name: "main", size: NSSize(width: 1160, height: 760), content: MainWindow(model: model))
+    private lazy var settings = AppWindow(
+        name: "settings", size: NSSize(width: 560, height: 560), content: SettingsWindow(model: model))
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
@@ -60,7 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.line.added = Outside.askToNotify
         model.line.ended = { [model] job, outcome in Notices.post(job, outcome: outcome, model: model) }
         model.line.resume()
+        model.media.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
+        Task { await model.models.load() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -88,6 +94,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func show(_ page: Page) {
         model.page = page
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func showSettings() {
+        settings.makeKeyAndOrderFront(nil)
+        Task { await model.models.refresh() }
     }
 
     nonisolated func userNotificationCenter(
