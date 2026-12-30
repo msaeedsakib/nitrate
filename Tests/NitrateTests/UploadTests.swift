@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import StandIn
 import Testing
 
@@ -544,6 +545,76 @@ final class UploadTests {
         await model.followUps.retry(missing, of: post)
         #expect(model.library.video(id)?.posts.map(\.undone) == [[]])
         #expect(google.playlistEntries.map(\.playlist) == playlists.map(\.id))
+    }
+
+    // MARK: Posting again and by the agent
+
+    @Test func postingAgainStartsWithWhatTheLastPostHad() async throws {
+        let id = try makeVideo()
+        let model = AppModel(places: places)
+        func values(_ library: Library) throws -> FormValues {
+            try #require(library.video(id)).formValues(on: model.channels.channel("UCmadeup-kettle"))
+        }
+        var form = try fullForm(for: id).form
+        (form.description, form.tags, form.when) = ("Steam.", ["kettle"], .at(.now.addingTimeInterval(3600)))
+        (form.madeForKids, form.tellSubscribers, form.licence) = (true, false, .creativeCommon)
+        let first = try model.line.upload(id, form: form)
+        guard case .done = await model.line.outcome(of: first.id) else { throw Failed(outcome: .cancelled) }
+        let post = try #require(model.library.video(id)?.posts.first)
+        try await wait { model.followUps.waiting(for: post.id).isEmpty }
+        _ = try await model.postEditor.send(Form(title: "Why lids rattle", category: .id("27")), to: post, of: id)
+
+        (form.title, form.category, form.when) = ("Why lids rattle", .id("27"), .now)
+        #expect(try values(model.library) == form)
+        try model.library.setForm(id) { $0.description = "Steam and a small hole." }
+        form.description = "Steam and a small hole."
+        #expect(try values(Library(places: places)) == form)
+
+        let second = try model.line.upload(id, form: values(model.library))
+        guard case .done = await model.line.outcome(of: second.id) else { throw Failed(outcome: .cancelled) }
+        let video = try #require(model.library.video(id))
+        #expect(video.posts.map(\.id) == google.videos.map(\.id))
+        #expect(video.posts.map(\.values.description) == ["Steam.", "Steam and a small hole."])
+        #expect(Set(video.posts.map(\.link)).count == 2)
+        #expect(video.form == Form())
+        #expect(try values(model.library) == form)
+    }
+
+    @Test func whatCannotBePostedLeavesTheFormAsItWas() async throws {
+        let new = try library.create(NewVideo(name: "Lids", owner: kettle, kind: .short, shape: .vertical)).id
+        let (id, other, waiting) = (try makeVideo(), try makeVideo(), try makeVideo())
+        try library.move(other, to: .other)
+        let model = AppModel(places: places)
+        let tool = AgentTools.postVideo(model)
+        func refuse(_ id: UUID, _ given: [String: Value], _ reasons: String...) async throws {
+            let (form, jobs) = (model.library.video(id)?.form, model.line.jobs)
+            let arguments = given.merging(["video": .string(id.uuidString), "description": "Steam."]) { $1 }
+            let problem = await #expect(throws: ToolProblem.self) {
+                try await tool.run(Arguments(values: arguments), ToolProgress())
+            }
+            for reason in reasons { #expect(problem?.message.contains(reason) == true, "\(problem?.message ?? "")") }
+            #expect(model.library.video(id)?.form == form)
+            #expect(model.line.jobs == jobs)
+        }
+
+        try await refuse(new, [:], "not made yet", "Enter a title")
+        try await refuse(other, ["title": "Why kettles sing"], "is for \"Other\"")
+        try await refuse(id, [:], "Enter a title")
+        try model.library.setForm(id) { $0.title = "Why kettles sing" }
+        try await refuse(
+            id, ["title": .string(String(repeating: "a", count: 101)), "when": "2020-01-31T18:00"], "100 characters",
+            "has passed")
+        try await refuse(id, ["visibility": "unlisted", "when": "2100-01-31T18:00"], "Only public videos")
+        try await refuse(id, ["thumbnail": "/nowhere.png"], "is not the absolute path of a picture")
+
+        google.revoke("UCmadeup-kettle")
+        try model.line.upload(waiting, form: FormValues(title: "Why kettles sing"))
+        try await wait { model.line.jobs.first?.waitsFor == .signIn }
+        try await refuse(waiting, ["title": "Why lids rattle"], "already has an upload")
+
+        try await model.channels.remove("UCmadeup-kettle")
+        try await refuse(id, [:], "was removed")
+        #expect(google.videos.isEmpty)
     }
 
     private struct Failed: Error {

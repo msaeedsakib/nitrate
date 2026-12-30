@@ -95,14 +95,8 @@ final class PostedForm {
                 let now = try await editor.send(changes, to: post, of: video)
                 try Task.checkCancellation()
                 self.changes = Form()
-                show(now, of: post)
                 wasSent = true
-                // YouTube takes a while to show a new thumbnail.
-                if let path = changes.thumbnail, !editor.followUps.waiting(for: post.id).contains(.thumbnail),
-                    let folder = editor.library.video(video)?.folder
-                {
-                    picture = await SmallPicture.load(folder.appending(path: path), longest: 352)
-                }
+                await show(now, afterSending: changes, to: post)
             } catch _ where Task.isCancelled {
             } catch {
                 // What did get through is no longer a change then.
@@ -117,6 +111,17 @@ final class PostedForm {
                         : "Couldn’t send your changes. They’re still here.") + " \(error.localizedDescription)"
             }
         }
+    }
+
+    /// Shows the post as it is after the user or an agent has changed it. What the user has changed since stays.
+    func show(_ now: Remote, afterSending sent: Form, to post: Post) async {
+        show(now, of: post)
+        // YouTube takes a while to show a new thumbnail.
+        guard let path = sent.thumbnail, !editor.followUps.waiting(for: post.id).contains(.thumbnail),
+            let folder = editor.library.video(video)?.folder
+        else { return }
+        let new = await SmallPicture.load(folder.appending(path: path), longest: 352)
+        if self.post?.id == post.id { picture = new }
     }
 
     private func show(_ now: Remote?, of post: Post) {

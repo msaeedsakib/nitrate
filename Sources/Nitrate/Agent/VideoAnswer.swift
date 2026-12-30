@@ -77,17 +77,21 @@ struct FormAnswer: Encodable {
     let embedding: Bool
     let licence: Licence
     /// What still keeps the video from being posted.
-    let notYet: [String]
+    let notYet: [String]?
 
     @MainActor
     init(_ video: Video, _ model: AppModel) {
         let values = video.formValues(on: video.owner.channel.flatMap(model.channels.channel))
+        self.init(values, folder: video.folder, notYet: model.line.problems(of: video, with: values).map(\.forAgents))
+    }
+
+    init(_ values: FormValues, folder: URL, notYet: [String]? = nil) {
         title = values.title
         description = values.description
         tags = values.tags
         visibility = values.visibility
         when = values.when.date?.forAgents ?? "now"
-        thumbnail = values.thumbnail.map { video.folder.appending(path: $0).path }
+        thumbnail = values.thumbnail.map { folder.appending(path: $0).path }
         playlists = values.playlists
         category = if case .id(let id) = values.category { id } else { "" }
         madeForKids = values.madeForKids
@@ -96,7 +100,7 @@ struct FormAnswer: Encodable {
         paidPromotion = values.paidPromotion
         embedding = values.embedding
         licence = values.licence
-        notYet = model.line.problems(of: video, with: values).map { $0 == .notMade ? "The video is not made yet." : $0.text }
+        self.notYet = notYet
     }
 }
 

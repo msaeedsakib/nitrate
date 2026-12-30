@@ -141,10 +141,25 @@ struct FormValues: Hashable, Codable, Sendable {
     }
 }
 
+extension Form {
+    /// What posting a video again starts with.
+    init(again last: Post) {
+        let values = last.values
+        self.init(
+            title: values.title, description: values.description, tags: values.tags, visibility: values.visibility, when: .now,
+            thumbnail: values.thumbnail, playlists: values.playlists, playlistsOf: last.channel, category: values.category,
+            madeForKids: values.madeForKids, tellSubscribers: values.tellSubscribers, altered: values.altered,
+            paidPromotion: values.paidPromotion, embedding: values.embedding, licence: values.licence)
+    }
+}
+
 extension Library {
     /// Changes what is set for posting a video, and writes it to disk at once. While an upload is in the line it throws.
     func setForm(_ id: UUID, _ change: (inout Form) throws -> Void) throws {
         if isUploading(id) { throw Problem.uploading }
-        try update(id) { try change(&$0.form) }
+        try update(id) {
+            $0.form = $0.startedForm
+            try change(&$0.form)
+        }
     }
 }

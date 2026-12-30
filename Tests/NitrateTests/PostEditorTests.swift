@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import StandIn
 import Testing
 
@@ -177,6 +178,28 @@ final class PostEditorTests {
         #expect(form.values.title == "Why lids rattle")
         #expect(google.playlistEntries.map(\.playlist) == ["PLUCmadeup-kettle-1"])
         #expect(form.remote?.entries.keys.sorted() == ["PLUCmadeup-kettle-1"])
+    }
+
+    @Test func anAgentChangesOnlyTheFieldsAndThePostItNames() async throws {
+        let (video, first) = try await posted(FormValues(title: "Why kettles sing", description: "Steam."))
+        let (_, second) = try await posted(FormValues(title: "Why lids rattle"))
+        try model.library.update(video) { $0.posts.append(second) }
+        google.set("description", in: "snippet", of: first.id, to: "Steam and a small hole.")
+        let tool = AgentTools.updateOnYouTube(model)
+        func call(_ given: [String: Value]) async throws {
+            let arguments = given.merging(["video": .string(video.uuidString), "post": .string(first.link.absoluteString)]) { $1 }
+            _ = try await tool.run(Arguments(values: arguments), ToolProgress())
+        }
+        try await call(["title": "Why spoons bend"])
+        let now = try await onYouTube(first).values
+        #expect(now.title == "Why spoons bend")
+        #expect(now.description == "Steam and a small hole.")
+        #expect(try await onYouTube(second).values.title == "Why lids rattle")
+
+        let before = google.requests.count
+        let problem = await #expect(throws: ToolProblem.self) { try await call(["title": "Steam", "tell_subscribers": true]) }
+        #expect(problem?.message.contains("subscribers") == true)
+        #expect(google.requests.count == before)
     }
 
     private struct Missing: Error {}

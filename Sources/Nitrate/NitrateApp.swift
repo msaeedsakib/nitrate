@@ -107,7 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         await MainActor.run {
             // The video can have been deleted since, or be for "Other", which has no form.
             switch page {
-            case .video(let id) where model.library.video(id) == nil: show(.allVideos)
+            case .video(let id) where model.library.video(id) == nil, .again(let id) where model.library.video(id) == nil:
+                show(.allVideos)
             case .form(let id) where model.library.video(id)?.owner.channel == nil:
                 show(model.library.video(id) == nil ? .allVideos : .video(id))
             default: show(page)

@@ -18,7 +18,9 @@ enum Notices {
                 text: date.map { "Goes public on \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "",
                 opens: .video(job.video))
         case (.upload, .failed(let reason)):
-            Outside.notify(title: "Couldn’t post “\(name)”", text: reason, opens: .form(job.video))
+            let isPosted = model.library.video(job.video)?.posts.isEmpty == false
+            Outside.notify(
+                title: "Couldn’t post “\(name)”", text: reason, opens: isPosted ? .again(job.video) : .form(job.video))
         case (_, .cancelled): break
         }
     }

@@ -8,6 +8,8 @@ struct FormPage: View {
     /// Why no upload was added to the line.
     @Local private var notPosted: String?
     let video: Video
+    /// Whether this is the form for posting a posted video again.
+    var isAgain = false
 
     private var channel: Channel? {
         video.owner.channel.flatMap(model.channels.channel)
@@ -17,7 +19,8 @@ struct FormPage: View {
         model.line.jobs.first { $0.video == video.id && $0.type == .upload }
     }
 
-    private var isPosted: Bool { upload == nil && !video.posts.isEmpty }
+    /// Whether the page shows what is on YouTube.
+    private var isPosted: Bool { !isAgain && !video.posts.isEmpty }
 
     /// Nothing for a moment after the page was opened too.
     private var posted: PostedForm? {
@@ -51,7 +54,9 @@ struct FormPage: View {
                     }
                 } label: {
                     Text("Channel")
-                    if !isPosted, channel?.lastUpload != nil {
+                    if isAgain {
+                        Text("This upload will have its own YouTube link. Earlier posts won’t change.")
+                    } else if !isPosted, channel?.lastUpload != nil {
                         Text("Settings you haven’t changed follow this channel’s last upload.")
                     }
                 }
@@ -61,7 +66,7 @@ struct FormPage: View {
                         systemImage: "info.circle")
                 }
             }
-            if !video.posts.isEmpty { PostLinks(video: video) }
+            if isPosted { PostLinks(video: video) }
             if let posted, video.posts.count > 1 {
                 Section {
                     Picker("Video link", selection: picked(in: posted)) {
@@ -72,8 +77,7 @@ struct FormPage: View {
             FormFields(
                 video: video, posted: posted, values: values,
                 change: { change in
-                    if isPosted { return posted?.change(change) ?? () }
-                    do { try model.library.setForm(video.id, change) } catch { failure = error.localizedDescription }
+                    if isPosted { posted?.change(change) } else { set(change) }
                 }
             )
             .disabled(isLocked)
@@ -91,12 +95,13 @@ struct FormPage: View {
             model.postedForm = form
             if channel?.status == .connected { await form.read() }
         }
-        .navigationTitle(isPosted ? "YouTube details" : "Post to YouTube")
+        .navigationTitle(isAgain ? "Post again" : isPosted ? "YouTube details" : "Post to YouTube")
         .navigationSubtitle(video.name)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button("Back to video", systemImage: "chevron.left") { model.page = .video(video.id) }
-                    .help("Back to video")
+                let title = isAgain ? "Back to posts" : "Back to video"
+                Button(title, systemImage: "chevron.left") { model.page = isAgain ? .form(video.id) : .video(video.id) }
+                    .help(title)
             }
         }
         .alert("Couldn’t save the YouTube details", because: $failure)
@@ -108,6 +113,18 @@ struct FormPage: View {
         return (model.library.video(video.id) ?? video).formValues(on: channel)
     }
 
+    private func set(_ change: (inout Form) -> Void) {
+        do {
+            try model.library.setForm(video.id, change)
+        } catch {
+            // A field that is left sets once more what it shows, also when the upload has just begun.
+            var changed = model.library.video(video.id) ?? video
+            changed.form = changed.startedForm
+            change(&changed.form)
+            if changed.formValues(on: channel) != values() { failure = error.localizedDescription }
+        }
+    }
+
     private func picked(in form: PostedForm) -> Binding<String> {
         Binding(
             get: { form.post?.id ?? "" }, set: { post in Task { if await model.mayLeave() { form.pick(post) } } })
@@ -115,7 +132,7 @@ struct FormPage: View {
 
     @ViewBuilder private var bar: some View {
         if isPosted {
-            SendBar(form: posted, channel: channel, isLocked: isLocked)
+            SendBar(form: posted, channel: channel, isLocked: isLocked) { model.page = .again(video.id) }
         } else if let upload, upload.isUnfinished {
             UploadProgress(upload: upload)
         } else {
@@ -125,6 +142,7 @@ struct FormPage: View {
 
     private var postBar: some View {
         let problems = model.line.problems(of: video, with: values())
+        let title = isAgain ? "Post again" : "Post"
         return HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
                 if let upload {
@@ -144,10 +162,10 @@ struct FormPage: View {
             if let upload {
                 Button("Dismiss") { Task { await model.line.cancel(upload.id) } }.controlSize(.large)
             }
-            Button(upload == nil ? "Post" : "Try again", action: post)
+            Button(upload == nil ? title : "Try again", action: post)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .help(upload == nil ? "Post" : "Try again with the video and details as they are now.")
+                .help(upload == nil ? title : "Try again with the video and details as they are now.")
                 .disabled(!problems.isEmpty)
         }
     }
@@ -162,12 +180,14 @@ private struct SendBar: View {
     let form: PostedForm?
     let channel: Channel?
     let isLocked: Bool
+    let postAgain: () -> Void
 
     var body: some View {
         let problems = form?.problems ?? []
         HStack(spacing: 16) {
             state(problems).foregroundStyle(.secondary)
             Spacer(minLength: 0)
+            Button("Post again…", action: postAgain).controlSize(.large)
             Button("Send changes to YouTube") { form?.send() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)

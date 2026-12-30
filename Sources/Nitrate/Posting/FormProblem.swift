@@ -24,6 +24,16 @@ enum FormProblem: Sendable {
         case .dateNotPublic: "Only public videos can be scheduled."
         }
     }
+
+    var forAgents: String {
+        switch self {
+        case .notMade: "The video is not made yet."
+        case .noChannel: "The video is for \"Other\", which has no form. update_video gives it to a channel."
+        case .channelRemoved: "The video's channel was removed from Nitrate. The user can connect it again."
+        case .queued: "The video already has an upload in the line."
+        default: text
+        }
+    }
 }
 
 /// A video could not be posted, with everything that is wrong.
@@ -69,9 +79,15 @@ extension Form {
 }
 
 extension Video {
+    /// The form as it was set. While nothing was set in that of a posted video, it has everything the newest post has.
+    var startedForm: Form {
+        guard form == Form(), let last = posts.last else { return form }
+        return Form(again: last)
+    }
+
     /// Playlists the channel no longer has are left out.
     func formValues(on channel: Channel?) -> FormValues {
-        var values = form.values(last: channel?.lastUpload)
+        var values = startedForm.values(last: channel?.lastUpload)
         if let there = channel?.playlists {
             values.playlists = values.playlists.compactMap { chosen in there.first { $0.id == chosen.id } }
         }

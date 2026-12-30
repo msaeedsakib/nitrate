@@ -11,6 +11,8 @@ enum Page: Hashable, Codable, Sendable {
     case newVideo(channel: String?)
     case video(UUID)
     case form(UUID)
+    /// The form for posting a posted video again.
+    case again(UUID)
 }
 
 /// The page the window shows and the parts of the app.
@@ -87,7 +89,7 @@ final class AppModel {
         media = MediaMaker(places: places, google: models.google, library: library)
         library.gone.append { [weak self] id in
             if self?.postedForm?.video == id { self?.leave(true) }
-            if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
+            if [.video(id), .form(id), .again(id)].contains(self?.page) { self?.page = .allVideos }
         }
         library.moved.append { [weak self] id in
             if self?.page == .form(id), self?.library.video(id)?.owner == .other { self?.page = .video(id) }
@@ -104,7 +106,8 @@ final class AppModel {
         line.beforeCloning = { [weak self] id in
             if self?.editor?.video == id { try self?.editor?.session?.write() }
         }
-        line.posted = { [unowned line, followUps] job, post in
+        line.posted = { [weak self, unowned line, followUps] job, post in
+            if self?.page == .again(job.video) { self?.page = .form(job.video) }
             guard let form = job.form, let channel = job.channel else { return }
             let thumbnail = form.thumbnail.map { FollowUp.thumbnail(path: line.folder(of: job).appending(path: $0).path) }
             let steps = [thumbnail].compactMap(\.self) + form.playlists.map(FollowUp.playlist)

@@ -10,7 +10,7 @@ struct PostLinks: View {
             ForEach(video.posts.reversed()) { post in
                 LabeledContent {
                     HStack(spacing: 12) {
-                        Text(post.link.absoluteString).textSelection(.enabled)
+                        Text(post.link.absoluteString).textSelection(.enabled).fixedSize()
                         Button("Open on YouTube…") { Outside.open(post.link) }
                     }
                 } label: {
