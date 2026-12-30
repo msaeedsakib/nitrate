@@ -64,6 +64,9 @@ extension Library {
             try contents.write(to: unfinished)
             try disk.moveItem(at: unfinished, to: version)
             try update(id) {
+                for index in $0.versions.indices where $0.versions[index].number == $0.current {
+                    $0.versions[index].replaced = .now
+                }
                 $0.versions.append(VersionInfo(number: number))
                 $0.current = number
                 if $0.status == .notMade { $0.status = .ready }
@@ -74,6 +77,7 @@ extension Library {
             try? disk.removeItem(at: version)
             throw error
         }
+        takenIn.forEach { $0(id) }
     }
 
     /// What is known of a working folder. Any other folder is refused.

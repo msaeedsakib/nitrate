@@ -8,6 +8,8 @@ struct Given: Equatable, Sendable {
     /// For each scene and each sound the names among `cutStart`, `cutEnd` and `values` that it has.
     var scenes: [Set<String>]
     var sounds: [Set<String>]
+    /// The same for each thing on top.
+    var things: [Set<String>] = []
 
     static func read(_ folder: URL) throws -> Given {
         let video = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: Contents.file(in: folder)))
@@ -17,6 +19,6 @@ struct Given: Equatable, Sendable {
         }
         return Given(
             top: video["top"] != nil, captionsValues: video["captionsValues"] != nil, scenes: names("scenes"),
-            sounds: names("sounds"))
+            sounds: names("sounds"), things: names("top"))
     }
 }

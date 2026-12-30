@@ -47,7 +47,7 @@ struct Contents: Hashable, Codable, Sendable {
 }
 
 /// Something with an `id` that is unique in the video, and empty as long as the app has not given it one.
-private protocol Part {
+protocol Part: Equatable {
     var id: String { get set }
 }
 

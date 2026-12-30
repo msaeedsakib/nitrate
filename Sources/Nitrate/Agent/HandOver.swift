@@ -54,7 +54,7 @@ enum HandOver {
                 await open(page, as: .page, for: scene.place)
             }
         }
-        for sound in contents.sounds { await open(sound.file, as: .sound, for: "sound \"\(sound.name)\"") }
+        for sound in contents.sounds { await open(sound.file, as: .sound, for: sound.place) }
         if let page = contents.captionsPage { await open(page, as: .page, for: Stage.captionsPage) }
         for thing in contents.top {
             if let file = thing.file, thing.type != .text {
@@ -241,10 +241,6 @@ private struct PageCheck {
     private nonisolated static func digest(of picture: CGImage) async -> SHA256Digest {
         SHA256.hash(data: picture.dataProvider?.data as Data? ?? Data())
     }
-}
-
-extension SceneItem {
-    fileprivate var place: String { "scene \"\(name)\"" }
 }
 
 extension Control {

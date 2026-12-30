@@ -190,4 +190,76 @@ final class HandOverTests {
                 == "This working folder was taken in and is closed. The next change begins with start_change.")
         #expect(model.library.video(id) == after)
     }
+
+    // MARK: Changes
+
+    /// Lengthens the first scene in a working folder.
+    private func change(_ folder: URL, length: Double) throws {
+        var contents = try Contents.read(folder)
+        contents.scenes[0].length = length
+        try contents.write(to: folder)
+    }
+
+    @Test func theSecondOfTwoAgentsIsRefused() async throws {
+        let (id, first) = try makeWork()
+        try await handOver(id, first)
+        let folders = [try model.library.startWork(id), try model.library.startWork(id)]
+        for folder in folders { try change(folder, length: 2) }
+
+        try await handOver(id, folders[0])
+        let after = model.library.video(id)
+        let problem = await #expect(throws: ToolProblem.self) { try await self.handOver(id, folders[1]) }
+        #expect(problem?.message.hasPrefix("Not taken in. The video has changed since this working folder was made") == true)
+        #expect(model.library.video(id) == after)
+        #expect(try model.library.work(at: folders[1], of: id).closed == false)
+        #expect(try Contents.read(folders[1]).scenes[0].length == 2)
+    }
+
+    @Test func theVersionBeforeAChangeIsKept() async throws {
+        let (id, first) = try makeWork()
+        try await handOver(id, first)
+        let version = try #require(model.library.currentFolder(id))
+        var edited = try Contents.read(version)
+        edited.captions[0].text = "You press C2."
+        try edited.write(to: version)
+
+        let folder = try model.library.startWork(id)
+        try change(folder, length: 2)
+        try Data("new".utf8).write(to: folder.appending(path: "blocks.css"))
+        let start = Date.now
+        try await handOver(id, folder)
+
+        let video = try #require(Library(places: places).video(id))
+        #expect(video.current == 2)
+        #expect(video.versions.map(\.number) == [1, 2])
+        #expect(try #require(video.versions[0].replaced) >= start)
+        #expect(video.versions[1].replaced == nil)
+        #expect(try Contents.read(version) == edited)
+        #expect(FileManager.default.contentsEqual(
+            atPath: version.appending(path: "blocks.css").path, andPath: first.appending(path: "blocks.css").path))
+    }
+
+    @Test func aVideoMadeFromAnotherKeepsItsCutAndLogo() async throws {
+        let (id, first) = try makeWork()
+        try await handOver(id, first)
+        let version = try #require(model.library.currentFolder(id))
+        var edited = try Contents.read(version)
+        edited.scenes[1].cutEnd = 0.25
+        edited.top = [Top(id: "t1", type: .picture, file: "/files/logo.png", x: 540, y: 200, width: 300, from: 0, to: 1)]
+        try edited.write(to: version)
+
+        let second = try model.library.create(NewVideo(name: "Second", owner: .other, shape: .vertical)).id
+        let folder = try model.library.startWork(second, from: id)
+        var contents = edited
+        contents.scenes[0].length = 2
+        contents.scenes[1].cutEnd = 0
+        contents.top = []
+        try contents.write(to: folder)
+        try await handOver(second, folder)
+
+        let made = try Contents.read(#require(model.library.currentFolder(second)))
+        #expect(made.scenes.map(\.length) == [2, 1])
+        #expect(made.scenes[1].cutEnd == 0.25)
+        #expect(made.top == edited.top)
+    }
 }

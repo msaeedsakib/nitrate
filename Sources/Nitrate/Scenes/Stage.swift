@@ -22,7 +22,7 @@ struct SceneNote: Hashable {
 /// a version. It draws one moment at a time, and has to be closed when it is not needed any more.
 @MainActor
 final class Stage {
-    static let captionsPage = "captions page"
+    nonisolated static let captionsPage = "captions page"
     static let ownPage = "clips, pictures and texts on top"
 
     private enum Key: Hashable {

@@ -80,8 +80,10 @@ extension AgentTools {
             description: """
                 Checks a video's working folder and makes it the video's current version. Every scene and the captions page is \
                 drawn at several moments, forwards and backwards. When something is broken, the answer names everything that is, \
-                nothing changes for the user, and the folder stays open to be handed over again. Once it is taken in, the \
-                folder is closed, and the next change begins with start_change.
+                nothing changes for the user, and the folder stays open to be handed over again. Of a change only what is \
+                different from what the working folder began with is taken over. What the user edited meanwhile stays, and the \
+                answer names what was dropped or kept against the change. Once it is taken in, the folder is closed, and the \
+                next change begins with start_change.
                 """,
             input: input(
                 [
@@ -101,21 +103,50 @@ extension AgentTools {
             guard try open(video.id, folder, model.library).shape == video.shape else {
                 throw ToolProblem(message: "Not taken in. The video got another shape while the working folder was checked.")
             }
-            try model.library.takeIn(video.id, folder: folder, contents: contents)
+            let told = try takeIn(video.id, folder, contents, checked, model.library)
             model.pictures.refresh(video.id)
-            return .text("Taken in. The working folder is closed. \(nextChange)")
+            let answer = "Taken in. The working folder is closed. \(nextChange)"
+            if told.isEmpty { return .text(answer) }
+            let differences = told.map { "- \($0)" }.joined(separator: "\n")
+            return .text("\(answer)\nThis is not as it was handed over:\n\(differences)")
         }
+    }
+
+    /// Makes the next version. When the agent started from something, its change is merged with what the user has now. Gives
+    /// what the agent has to know about that.
+    private static func takeIn(
+        _ id: UUID, _ folder: URL, _ contents: Contents, _ checked: Checked, _ library: Library
+    ) throws -> [String] {
+        library.beforeTakingIn.forEach { $0(id) }
+        var merged = Merged(contents: contents, told: [])
+        if let start = try library.work(at: folder, of: id).start {
+            merged = HandOver.merge(
+                start: start, agent: contents, given: checked.given,
+                user: try library.currentFolder(id).map(Contents.read) ?? start, controls: checked.controls,
+                lengths: checked.lengths)
+        }
+        if merged.contents.scenes.isEmpty {
+            throw ToolProblem(
+                message: "Not taken in. No scene would be left, since the user removed the ones that were kept. "
+                    + "Begin the change again with start_change.")
+        }
+        try library.takeIn(id, folder: folder, contents: merged.contents)
+        return merged.told
     }
 
     /// The video, when this working folder can be handed over for it. Asked again after the check, since the video can change
     /// while it runs.
     private static func open(_ id: UUID, _ folder: URL, _ library: Library) throws -> Video {
         let video = try library.existing(id)
-        if try library.work(at: folder, of: id).closed {
+        let work = try library.work(at: folder, of: id)
+        if work.closed {
             throw ToolProblem(message: "This working folder was taken in and is closed. \(nextChange)")
         }
-        guard video.current == nil else {
-            throw ToolProblem(message: "The video has a version already, and changes cannot be handed over yet.")
+        guard work.base == video.current else {
+            throw ToolProblem(
+                message: "Not taken in. The video has changed since this working folder was made: another change was taken in, "
+                    + "or the user went back to an older version. Begin the change again with start_change. This folder stays "
+                    + "as it is.")
         }
         return video
     }
