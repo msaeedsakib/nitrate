@@ -23,6 +23,7 @@ final class AppModel {
     let line: JobLine
     let agentServer: AgentServer
     let models: Models
+    let media: MediaMaker
     var page = Page.allVideos
     var editor: Editor?
     /// Why the last edits could not be written.
@@ -38,6 +39,7 @@ final class AppModel {
         line = JobLine(places: places, library: library)
         agentServer = AgentServer(port: places.port)
         models = Models(places: places)
+        media = MediaMaker(places: places, google: models.google, library: library)
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
         }

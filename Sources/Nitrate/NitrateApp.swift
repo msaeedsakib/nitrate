@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.line.added = Outside.askToNotify
         model.line.ended = { [model] job, outcome in Notices.post(job, outcome: outcome, model: model) }
         model.line.resume()
+        model.media.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
         Task { await model.models.load() }
     }

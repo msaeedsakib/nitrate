@@ -16,6 +16,8 @@ struct VideoAnswer: Encodable {
     let created: String
     let files: [String]
     let media: [String]
+    /// The names of the clips and music that are still being made.
+    let making: [String]
     let saved: [SavedAnswer]
     let jobs: [JobAnswer]
     /// The current version, when it is asked for.
@@ -40,6 +42,7 @@ struct VideoAnswer: Encodable {
             .filter { !$0.hasPrefix(".") }
             .sorted()
             .map { media.appending(path: $0).path }
+        making = model.media.jobs.filter { $0.video == video.id }.map(\.name)
         saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
         jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
         self.contents = contents

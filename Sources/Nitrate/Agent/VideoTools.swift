@@ -51,10 +51,10 @@ extension AgentTools {
         AgentTool(
             name: "get_video",
             description: """
-                Gives a video's fields, the paths of its files and media, its style, the contents of its current version with \
-                the user's edits, the files it was saved as, and its jobs: those that wait or run, and a failed one with its \
-                reason. A save that is among neither was cancelled. The files and media are write-protected: save a changed \
-                file under a new name.
+                Gives a video's fields, the paths of its files and media, the names of the clips and music that are still being \
+                made, its style, the contents of its current version with the user's edits, the files it was saved as, and its \
+                jobs: those that wait or run, and a failed one with its reason. A save that is among neither was cancelled. The \
+                files and media are write-protected: save a changed file under a new name.
                 """,
             input: input(["video": video], required: ["video"])
         ) { arguments, _ in

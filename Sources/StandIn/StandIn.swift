@@ -4,8 +4,9 @@ import Synchronization
 
 /// A server on this Mac that answers in place of Google AI Studio, as far as the app uses it.
 ///
-/// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`
-/// and `models=<name>,<name>`; what is left out is as at the start. `GET /standin` lists what was sent.
+/// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
+/// `models=<name>,<name>`, `takes=<seconds>` and `gives-up=<text>`; what is left out is as at the start. `GET /standin` lists
+/// what was sent.
 public final class StandIn: Sendable {
     public struct Behavior: Sendable {
         /// Keys that are not accepted.
@@ -24,11 +25,35 @@ public final class StandIn: Sendable {
         ]
         /// How many models a page of the list has at most.
         public var pageSize = 1000
+        /// How long something takes that is made in the background.
+        public var takes = Duration.zero
+        /// Why what is made in the background fails.
+        public var givesUp: String?
 
         public init() {}
     }
 
-    private let state = Mutex((behavior: Behavior(), requests: [Request]()))
+    /// Something that was made in the background.
+    private struct Work {
+        let began = ContinuousClock.now
+        let output: Output
+    }
+
+    private struct Output {
+        let type: String
+        let mimeType: String
+        let data: Data
+        /// Whether it is given as the address of a file.
+        let isFile: Bool
+    }
+
+    private struct State {
+        var behavior = Behavior()
+        var requests: [Request] = []
+        var works: [String: Work] = [:]
+    }
+
+    private let state = Mutex(State())
     private let listener = Mutex<HTTPListener?>(nil)
 
     public init() {}
@@ -69,8 +94,12 @@ public final class StandIn: Sendable {
         guard let key = request.headers["x-goog-api-key"], !behavior.refuses.contains(key) else {
             return .error(400, "API key not valid. Please pass a valid API key.")
         }
+        let name = request.path.split(separator: "/").last.map(String.init) ?? ""
         switch (request.method, request.path) {
         case ("GET", "/v1beta/models"): return models(request, behavior)
+        case ("POST", "/v1beta/interactions"): return await interact(request)
+        case ("GET", "/v1beta/interactions/\(name)"): return work(name, behavior)
+        case ("GET", "/v1beta/files/\(name)"): return file(name)
         default: return .error(404, "The stand-in does not know \(request.method) \(request.path).")
         }
     }
@@ -84,10 +113,84 @@ public final class StandIn: Sendable {
         return .json(200, answer)
     }
 
+    // MARK: Interactions
+
+    private func interact(_ request: Request) async -> Response {
+        guard let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
+            let format = body["response_format"] as? [String: Any], let output = try? await output(body, format)
+        else { return .error(400, "Request contains an invalid argument.") }
+        let id = "v1_\(UUID().uuidString)"
+        guard body["background"] as? Bool == true else { return .json(200, completed(id, output)) }
+        state.withLock { $0.works[id] = Work(output: output) }
+        return .json(200, ["id": id, "status": "in_progress", "object": "interaction"])
+    }
+
+    private func output(_ body: [String: Any], _ format: [String: Any]) async throws -> Output? {
+        let isFile = format["delivery"] as? String == "uri"
+        switch format["type"] as? String {
+        case "image":
+            let transparent = format["background"] as? String == "transparent"
+            let picture = try Self.picture(ratio: format["aspect_ratio"] as? String ?? "1:1", transparent: transparent)
+            return Output(type: "image", mimeType: transparent ? "image/png" : "image/jpeg", data: picture, isFile: isFile)
+        case "video":
+            let seconds = (format["duration"] as? String).flatMap { Int($0.dropLast()) } ?? 10
+            let clip = try await Self.clip(seconds: seconds, vertical: format["aspect_ratio"] as? String != "16:9")
+            return Output(type: "video", mimeType: "video/mp4", data: clip, isFile: isFile)
+        case "audio":
+            let texts = (body["input"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
+            let seconds = texts.firstMatch(of: /Length: (\d+) seconds/).flatMap { Int($0.1) } ?? 60
+            return Output(type: "audio", mimeType: "audio/wav", data: Self.sound(seconds: seconds), isFile: isFile)
+        default: return nil
+        }
+    }
+
+    private func completed(_ id: String, _ output: Output) -> [String: Any] {
+        var content = ["type": output.type, "mime_type": output.mimeType]
+        if output.isFile {
+            content["uri"] = "https://generativelanguage.googleapis.com/v1beta/files/\(id):download?alt=media"
+        } else {
+            content["data"] = output.data.base64EncodedString()
+        }
+        return [
+            "id": id, "status": "completed", "object": "interaction",
+            "steps": [
+                ["type": "thought", "content": [["type": "thought", "text": "Hm."]]],
+                ["type": "model_output", "content": [content]],
+            ],
+        ]
+    }
+
+    private func work(_ id: String, _ behavior: Behavior) -> Response {
+        guard let work = state.withLock({ $0.works[id] }) else { return .error(404, "Requested entity was not found.") }
+        if work.began.duration(to: .now) < behavior.takes {
+            return .json(200, ["id": id, "status": "in_progress", "object": "interaction"])
+        }
+        if let reason = behavior.givesUp {
+            return .json(200, ["id": id, "status": "failed", "errors": [["code": "safety", "message": reason]]])
+        }
+        return .json(200, completed(id, work.output))
+    }
+
+    private func file(_ name: String) -> Response {
+        let parts = name.split(separator: ":")
+        guard let work = state.withLock({ $0.works[String(parts[0])] }) else {
+            return .error(404, "Requested entity was not found.")
+        }
+        if parts.last == "download" {
+            return Response(status: 200, headers: ["Content-Type": work.output.mimeType], body: .whole(work.output.data))
+        }
+        return .json(200, ["name": "files/\(name)", "state": "ACTIVE"])
+    }
+
+    // MARK: The program
+
     private func control(_ request: Request) -> Response {
         if request.method == "GET" {
             return .json(200, requests.map {
-                ["method": $0.method, "path": $0.path, "query": $0.query, "headers": $0.headers, "size": $0.body.count]
+                [
+                    "method": $0.method, "path": $0.path, "query": $0.query, "headers": $0.headers,
+                    "body": String(decoding: $0.body, as: UTF8.self),
+                ]
             })
         }
         var behavior = Behavior()
@@ -98,6 +201,8 @@ public final class StandIn: Sendable {
         behavior.breaksOff = request.query["break"] != nil
         behavior.delay = .seconds(request.query["slow"].flatMap { Double($0) } ?? 0)
         if let models = request.query["models"] { behavior.models = models.split(separator: ",").map(String.init) }
+        behavior.takes = .seconds(request.query["takes"].flatMap { Double($0) } ?? 0)
+        behavior.givesUp = request.query["gives-up"]
         self.behavior = behavior
         return Response(status: 200)
     }
