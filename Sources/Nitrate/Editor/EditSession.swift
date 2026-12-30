@@ -8,7 +8,11 @@ final class EditSession {
             if let selection, !contents.has(selection) { self.selection = nil }
         }
     }
-    var selection: Selection?
+    var selection: Selection? {
+        didSet { control = nil }
+    }
+    /// The name of the control that was clicked in the picture.
+    var control: String?
 
     /// Called with what the preview has to show after an edit.
     @ObservationIgnored var changed: (Contents) -> Void = { _ in }
@@ -24,7 +28,7 @@ final class EditSession {
     @ObservationIgnored private var taken: Contents
     @ObservationIgnored private var stored: Contents
     @ObservationIgnored private var writing: Task<Void, Never>?
-    @ObservationIgnored private let video: UUID
+    let video: UUID
     @ObservationIgnored private let library: Library
 
     init(video: UUID, library: Library) throws {

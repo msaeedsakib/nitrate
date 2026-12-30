@@ -41,6 +41,7 @@ struct Row<Content: View, Items: View>: View {
 struct Thumbnail: View {
     let picture: NSImage?
     let symbol: String
+    var width = 80.0
 
     var body: some View {
         ZStack {
@@ -51,7 +52,7 @@ struct Thumbnail: View {
                 Image(systemName: symbol).font(.title3).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 80, height: 45)
+        .frame(width: width, height: width * 9 / 16)
         .clipShape(.rect(cornerRadius: 6))
         .accessibilityHidden(true)
     }

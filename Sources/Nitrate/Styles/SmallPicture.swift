@@ -1,13 +1,15 @@
 import ImageIO
 import SwiftUI
 
-/// A picture from disk in the size of a list, or the symbol of styles while there is none.
+/// A picture from disk in the size of a list, or a symbol while there is none.
 struct SmallPicture: View {
     @Local private var picture: CGImage?
     let file: URL?
+    var symbol = "paintpalette"
+    var width = 80.0
 
     var body: some View {
-        Thumbnail(picture: picture.map { NSImage(cgImage: $0, size: .zero) }, symbol: "paintpalette")
+        Thumbnail(picture: picture.map { NSImage(cgImage: $0, size: .zero) }, symbol: symbol, width: width)
             .task(id: file) { picture = await Self.load(file) }
     }
 

@@ -75,6 +75,23 @@ final class Editor {
         leaving = nil
     }
 
+    /// Selects what is at a point of the picture, in pixels of the video from its upper left corner, and opens its control.
+    func click(at point: CGPoint) async {
+        guard let session, let preview else { return }
+        session.control = nil
+        guard let (thing, control) = await preview.hit(at: point) else { return }
+        session.selection = await isVideoWide(control, in: thing, of: preview) ? nil : thing
+        session.control = control
+    }
+
+    /// Something in a page can also belong to a control of the whole video.
+    private func isVideoWide(_ control: String?, in thing: Selection, of preview: Preview) async -> Bool {
+        guard preview.contents.controls.contains(where: { $0.name == control }) else { return false }
+        let scene: String? = if case .scene(let id) = thing { id } else { nil }
+        let own = (try? await preview.controls(of: scene)) ?? []
+        return !own.contains { $0.name == control }
+    }
+
     func zoom(to new: Double) {
         zoom = min(max(1, new), largestZoom)
     }

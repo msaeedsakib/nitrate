@@ -75,6 +75,8 @@ private struct OpenVideo: View {
                             .padding([.horizontal, .top], 16)
                             .padding(.bottom, 4)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .contentShape(.rect)
+                            .onTapGesture { session.selection = nil }
                         if let problem = preview.soundProblem {
                             Label(
                                 "The preview will play without sound because Nitrate couldn’t read a sound file. \(problem)",
@@ -104,7 +106,7 @@ private struct OpenVideo: View {
                     // What Backspace sends on a Mac. `.delete` is another character.
                     .onKeyPress("\u{7F}") { removeSelection() ? .handled : .ignored }
                     Divider()
-                    SidePanel(session: session, times: preview.times)
+                    SidePanel(session: session, preview: preview)
                         .frame(width: 260)
                         .frame(maxHeight: .infinity)
                         .contentShape(.rect)
@@ -141,9 +143,16 @@ private struct OpenVideo: View {
     }
 
     private var picture: some View {
-        ZStack {
-            ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
-            Failures(preview: preview)
+        GeometryReader { place in
+            ZStack {
+                ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
+                Failures(preview: preview)
+            }
+            .contentShape(.rect)
+            .onTapGesture { point in
+                let scale = Double(preview.contents.width) / place.size.width
+                Task { await editor.click(at: CGPoint(x: point.x * scale, y: point.y * scale)) }
+            }
         }
         .aspectRatio(Double(preview.contents.width) / Double(preview.contents.height), contentMode: .fit)
     }

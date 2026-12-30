@@ -159,6 +159,11 @@ enum Hidden {
             menu.performActionForItem(at: item)
         case "appearance":
             NSApp.appearance = NSAppearance(named: rest == "dark" ? .darkAqua : .aqua)
+        // Picks a colour, red, green and blue from 0 to 255, in the colour window, which a click on a colour has to open first.
+        case "color" where numbers.count == 3:
+            guard NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible else { return "error: no colour window" }
+            NSColorPanel.shared.color = NSColor(
+                srgbRed: numbers[0] / 255, green: numbers[1] / 255, blue: numbers[2] / 255, alpha: 1)
         case "reopen":
             _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
         case "quit":
