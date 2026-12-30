@@ -11,6 +11,13 @@ struct SceneFailure: Error, Hashable {
     let message: String
 }
 
+/// Something that went wrong in a page, also when it could be drawn all the same.
+struct SceneNote: Hashable {
+    /// As in `SceneFailure`.
+    let scene: String
+    let message: String
+}
+
 /// Draws the whole picture of a video at any moment: its scenes, the things on top and the captions. The folder is that of
 /// a version. It draws one moment at a time, and has to be closed when it is not needed any more.
 @MainActor
@@ -32,10 +39,13 @@ final class Stage {
         let fill: (ScenePage) async throws -> Void
     }
 
+    /// Of the pages that are closed again. Complete after `close`.
+    private(set) var notes: [SceneNote] = []
+
     private let contents: Contents
     private let folder: URL
     private let times: Times
-    private var open: [Key: (page: ScenePage, window: OffscreenWindow)] = [:]
+    private var open: [Key: (name: String, page: ScenePage, window: OffscreenWindow)] = [:]
 
     init(contents: Contents, folder: URL) {
         var contents = contents
@@ -120,7 +130,7 @@ final class Stage {
     private func page(for layer: Layer) async throws -> ScenePage {
         if let page = open[layer.key]?.page { return page }
         let page = ScenePage(page: layer.page, folder: folder, width: contents.width, height: contents.height)
-        do { open[layer.key] = (page, try OffscreenWindow(page.view)) } catch {
+        do { open[layer.key] = (layer.name, page, try OffscreenWindow(page.view)) } catch {
             page.close()
             throw error
         }
@@ -130,7 +140,11 @@ final class Stage {
     }
 
     private func close(_ key: Key) {
-        guard let (page, window) = open.removeValue(forKey: key) else { return }
+        guard let (name, page, window) = open.removeValue(forKey: key) else { return }
+        let blocked = page.blocked.map { "\($0) was not loaded, since nothing comes from the internet." }
+        for note in (page.errors + blocked).map({ SceneNote(scene: name, message: $0) }) where !notes.contains(note) {
+            notes.append(note)
+        }
         page.close()
         window.close()
     }

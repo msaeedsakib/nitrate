@@ -44,6 +44,17 @@ struct VersionInfo: Hashable, Codable, Sendable {
     var replaced: Date?
 }
 
+/// An agent's working folder, `work/<number>/`.
+struct WorkInfo: Hashable, Codable, Sendable {
+    var number: Int
+    /// The version the agent started from. Without one the video was Not made yet.
+    var base: Int?
+    /// The contents the agent started from. Without a `base` they come from another video.
+    var start: Contents?
+    /// Whether it was taken in.
+    var closed = false
+}
+
 /// A video as it stands in the `nitrate.json` of its folder.
 struct Video: Hashable, Identifiable, Sendable {
     var id = UUID()
@@ -60,6 +71,8 @@ struct Video: Hashable, Identifiable, Sendable {
     /// The number of the current version.
     var current: Int?
     var versions: [VersionInfo] = []
+    /// The working folders, closed ones too.
+    var work: [WorkInfo] = []
 
     /// Where the video is. Not stored, since the folder can be moved.
     var folder: URL
@@ -67,7 +80,7 @@ struct Video: Hashable, Identifiable, Sendable {
 
 extension Video: Codable {
     private enum CodingKeys: CodingKey {
-        case id, name, owner, kind, shape, request, style, status, created, files, current, versions
+        case id, name, owner, kind, shape, request, style, status, created, files, current, versions, work
     }
 
     /// A field added later is read with `decodeIfPresent` and a starting value, so that older files still open.
@@ -85,6 +98,7 @@ extension Video: Codable {
         files = try fields.decode([String].self, forKey: .files)
         current = try fields.decodeIfPresent(Int.self, forKey: .current)
         versions = try fields.decodeIfPresent([VersionInfo].self, forKey: .versions) ?? []
+        work = try fields.decodeIfPresent([WorkInfo].self, forKey: .work) ?? []
         folder = URL(filePath: "/")
     }
 }

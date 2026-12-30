@@ -7,7 +7,7 @@ enum AgentTools {
     static func all(_ model: AppModel) -> [AgentTool] {
         [
             getGuidance, listVideos(model), getVideo(model), createVideo(model), updateVideo(model), addFiles(model),
-            listStyles(model),
+            startChange(model), look(model), listStyles(model),
         ]
     }
 

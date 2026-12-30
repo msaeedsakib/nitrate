@@ -64,27 +64,38 @@ extension AgentTools {
     static func createVideo(_ model: AppModel) -> AgentTool {
         struct Created: Encodable {
             let video: VideoAnswer
+            let folder: String
+            let about: String
             let notCopied: [NotCopied]
         }
         return AgentTool(
             name: "create_video",
             description: """
-                Creates a video, which starts as Not made yet, and gives it with its ID. Files that could not be copied into it \
-                are named with the reason.
+                Creates a video, which starts as Not made yet, and gives it with its ID and the path of its working folder. \
+                With `from` it starts from another video, which stays as it is. Files that could not be copied are named with \
+                the reason.
                 """,
             input: input(
                 [
                     "name": ["type": "string", "description": "What the video is called in the app."],
                     "for": owner, "shape": shape, "request": request, "style": style,
                     "files": paths("Absolute paths of the user's files on this Mac, which are copied into the video."),
+                    "from": [
+                        "type": "string",
+                        "description": """
+                            The ID of a video to start from. The new one gets a copy of its request, style, files and media, and \
+                            its current version in the working folder. A request or style given here is taken instead.
+                            """,
+                    ],
                 ], required: ["name", "for", "shape"])
         ) { arguments, _ in
             let name = try arguments.optional("name") ?? ""
             let owner = try arguments.owner("for")
             let shape: Shape? = try arguments.optional("shape")
             let style: String? = try arguments.optional("style")
-            let request = try arguments.optional("request") ?? ""
+            let request: String? = try arguments.optional("request")
             let files: [String] = try arguments.optional("files") ?? []
+            let from = try arguments.optional("from").map(model.library.existing)
 
             var missing: [String] = []
             if name.isBlank { missing.append("name") }
@@ -95,13 +106,32 @@ extension AgentTools {
             }
             let id = try model.library.create(
                 NewVideo(
-                    name: name, owner: owner, shape: shape, request: request,
-                    style: style.flatMap { choice(for: $0, model) })
+                    name: name, owner: owner, shape: shape, request: request ?? from?.request ?? "",
+                    style: style.map { choice(for: $0, model) } ?? from?.style)
             ).id
+            let folder: URL
+            do {
+                folder = try model.library.startWork(id, from: from?.id)
+            } catch {
+                try? await model.library.delete(id)
+                throw error
+            }
             let added = await model.library.addFiles(files.map { URL(filePath: $0) }, to: id)
             let video = try model.library.existing(id)
-            return .json(Created(video: VideoAnswer(video, model), notCopied: added.failed.map(NotCopied.init)))
+            return .json(
+                Created(
+                    video: VideoAnswer(video, model), folder: folder.path, about: about(from, shape),
+                    notCopied: added.failed.map(NotCopied.init)))
         }
+    }
+
+    /// What is in the working folder of a video that was made from another one or from nothing.
+    private static func about(_ from: Video?, _ shape: Shape) -> String {
+        guard let from, from.current != nil else { return emptyFolder }
+        let about = "The working folder holds the current version of \"\(from.name)\". \(aboutEdits)"
+        if from.shape == shape { return about }
+        return about + " `width` and `height` were set to \(shape.width) and \(shape.height), since this video is "
+            + "\(shape.rawValue). Nothing else was changed."
     }
 
     static func updateVideo(_ model: AppModel) -> AgentTool {
@@ -179,7 +209,7 @@ extension AgentTools {
 
     // MARK: Arguments
 
-    private static let video: Value = ["type": "string", "description": "The video's ID."]
+    static let video: Value = ["type": "string", "description": "The video's ID."]
     private static let owner: Value = [
         "type": "string", "description": "Who the video is for. \"Other\" is for videos without a channel.",
     ]
@@ -218,7 +248,8 @@ extension Arguments {
 }
 
 extension Library {
-    fileprivate func existing(_ id: UUID) throws -> Video {
+    /// The video, or an error in words for the agent.
+    func existing(_ id: UUID) throws -> Video {
         guard let video = video(id) else {
             throw ToolProblem(message: "The video \(id) does not exist any more. list_videos gives the ones that do.")
         }
