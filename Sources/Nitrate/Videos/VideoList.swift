@@ -31,6 +31,9 @@ struct VideoList: View {
                 }
             }
         }
+        // Without an animation a row that is added stays as low as an empty one.
+        .animation(.default, value: videos.map(\.id))
+        .animation(.default, value: damaged)
         .overlay {
             if videos.isEmpty && damaged.isEmpty { empty }
         }

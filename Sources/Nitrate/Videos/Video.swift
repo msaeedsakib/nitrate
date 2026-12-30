@@ -18,7 +18,7 @@ enum Shape: String, Codable, Sendable {
     var height: Int { self == .vertical ? 1920 : 1080 }
 }
 
-enum Status: String, Codable, Sendable {
+enum Status: String, Codable, CaseIterable, Sendable {
     case notMade, ready, posted, saved
 }
 

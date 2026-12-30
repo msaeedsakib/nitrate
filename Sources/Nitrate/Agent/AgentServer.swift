@@ -14,7 +14,10 @@ final class AgentServer {
     }
 
     private(set) var state = State.listening
-    let instructions = "Nitrate is a Mac app that makes videos out of web pages. These tools work with the videos in the app."
+    let instructions = """
+        Nitrate is a Mac app that makes videos out of web pages. These tools work with the videos in the app. Read the guidance \
+        with get_guidance before you make or change a video. list_channels and list_styles show what the user has set up.
+        """
     var address: String { "http://127.0.0.1:\(port)/mcp" }
 
     private let port: UInt16
