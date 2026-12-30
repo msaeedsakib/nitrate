@@ -101,4 +101,58 @@ final class ConnectingTests {
         #expect(channels.list.map(\.id) == Array(picked[..<2]))
         #expect(channels.list.map(\.status) == [.needsSignIn, .connected])
     }
+
+    @Test func onlyARefusedRenewalMarksAChannel() async throws {
+        let channels = try await channels()
+        let id = StandIn.Channel.first[0].id
+        // Every call has to renew the sign-in first, since what Google gives for it is taken as ended a minute early.
+        google.behavior.tokenLife = 60
+        _ = try await channels.connect()
+
+        google.behavior.breaksOff = true
+        await channels.readAgain()
+        google.behavior.breaksOff = false
+        google.behavior.failure = (500, "backendError")
+        await channels.readAgain()
+        google.behavior.failure = nil
+        #expect(google.requests.count { $0.path == "/token" } == 3)
+        #expect(channels.list.map(\.status) == [.connected])
+
+        google.revoke(id)
+        await channels.readAgain()
+        let channel = try #require(channels.list.first)
+        #expect(channel.status == .needsSignIn)
+        #expect(channel.name == StandIn.Channel.first[0].name)
+        #expect(channels.picture(channel) != nil)
+    }
+
+    @Test func aRemovedChannelLeavesItsRecordAndNoSignIn() async throws {
+        let channels = try await channels()
+        let id = StandIn.Channel.first[0].id
+        _ = try await channels.connect()
+        var before: ChannelStatus?
+        channels.removing.append { before = channels.channel($0)?.status }
+
+        try await channels.remove(id)
+        #expect(before == .connected)
+        #expect(try signIn(of: id) == nil)
+        #expect(channels.present.isEmpty)
+        let places = Places(home: home)
+        let stored = Channels(places: places, youtube: YouTube(places: places)).list
+        #expect(stored.map(\.name) == [StandIn.Channel.first[0].name])
+        #expect(stored.map(\.status) == [.removed])
+    }
+
+    @Test func anotherClientEndsTheSignInsOfConnectedChannels() async throws {
+        let channels = try await channels()
+        let picked = StandIn.Channel.first.map(\.id)
+        _ = try await channels.connect()
+        google.behavior.picks = picked[1]
+        _ = try await channels.connect()
+        try await channels.remove(picked[1])
+
+        try channels.enterClient(id: "another client", secret: "its secret")
+        #expect(channels.list.map(\.status) == [.needsSignIn, .removed])
+        #expect(try signIn(of: picked[0]) == nil)
+    }
 }

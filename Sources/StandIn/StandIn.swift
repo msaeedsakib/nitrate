@@ -6,8 +6,8 @@ import Synchronization
 ///
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
-/// account without a channel, `denies` and `token-life=<seconds>`; what is left out is as at the start. `GET /standin`
-/// lists what was sent.
+/// account without a channel, `denies`, `token-life=<seconds>` and `renames=<channel ID>:<name>`; what is left out is as at
+/// the start. `revokes=<channel ID>` ends the sign-ins of a channel once. `GET /standin` lists what was sent.
 public final class StandIn: Sendable {
     public struct Behavior: Sendable {
         /// Keys that are not accepted.
@@ -286,6 +286,12 @@ public final class StandIn: Sendable {
         if let picks = request.query["picks"] { behavior.picks = picks.isEmpty ? nil : picks }
         behavior.denies = request.query["denies"] != nil
         if let life = request.query["token-life"].flatMap({ Int($0) }) { behavior.tokenLife = life }
+        if let parts = request.query["renames"]?.split(separator: ":", maxSplits: 1), parts.count == 2,
+            let index = behavior.channels.firstIndex(where: { $0.id == parts[0] })
+        {
+            behavior.channels[index].name = String(parts[1])
+        }
+        if let channel = request.query["revokes"] { revoke(channel) }
         self.behavior = behavior
         return Response(status: 200)
     }

@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.media.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
         Task { await model.models.load() }
+        Task { await model.channels.readAgain() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

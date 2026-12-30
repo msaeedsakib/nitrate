@@ -10,7 +10,11 @@ final class Channels {
     private(set) var client: (id: String, ending: String)?
     /// Why the client's secret could not be read from the Keychain.
     private(set) var keychainProblem: String?
+    /// The ones that were not removed.
+    var present: [Channel] { list.filter { $0.status != .removed } }
     var isConnecting: Bool { connecting != nil }
+    /// Called with the ID of a channel before it is marked as removed.
+    @ObservationIgnored var removing: [(String) async -> Void] = []
 
     private var connecting: Task<Connected, any Error>?
     @ObservationIgnored private let youtube: YouTube
@@ -42,21 +46,32 @@ final class Channels {
             try? FileManager.default.moveItem(
                 at: file, to: places.support.appending(path: "channels \(UUID().uuidString).json"))
         }
+        youtube.lost = { [weak self] in self?.lost($0) }
     }
 
     // MARK: The client
 
+    /// Google ties every sign-in to its client, so all channels need a new one afterwards.
     func enterClient(id: String, secret: String) throws {
         let client = GoogleClient(id: id, secret: secret)
         try store.write(client)
         self.client = Self.shown(client)
         keychainProblem = nil
+        try forgetSignIns()
     }
 
+    /// All channels need a new sign-in afterwards.
     func removeClient() throws {
         try store.remove()
         client = nil
         keychainProblem = nil
+        try forgetSignIns()
+    }
+
+    private func forgetSignIns() throws {
+        cancelConnecting()
+        for channel in list { lost(channel.id) }
+        for channel in list { try youtube.forget(channel.id) }
     }
 
     private static func shown(_ client: GoogleClient) -> (id: String, ending: String) {
@@ -74,6 +89,44 @@ final class Channels {
         var list = list
         change(&list[index])
         try save(list)
+    }
+
+    /// Google no longer accepts the channel's sign-in.
+    func lost(_ id: String) {
+        guard channel(id)?.status == .connected else { return }
+        try? update(id) { $0.status = .needsSignIn }
+    }
+
+    /// Its record stays, and nothing changes on YouTube.
+    func remove(_ id: String) async throws {
+        for call in removing { await call(id) }
+        try youtube.forget(id)
+        try update(id) { $0.status = .removed }
+    }
+
+    /// Asks YouTube for the name, handle and picture of every connected channel. What fails keeps the last ones.
+    func readAgain() async {
+        for channel in list where channel.status == .connected {
+            guard let facts = try? await youtube.channel(channel.id) else { continue }
+            try? take(facts, picture: await load(facts.picture))
+        }
+    }
+
+    private func load(_ picture: URL?) async -> Data? {
+        guard let picture else { return nil }
+        return try? await youtube.picture(at: picture)
+    }
+
+    /// Puts what YouTube says now in place of what it said before. Without a picture the last one stays.
+    private func take(_ facts: ChannelFacts, picture data: Data?) throws {
+        guard let before = channel(facts.id) else { return }
+        let picture = data.flatMap { keepPicture($0, of: facts.id) } ?? before.picture
+        try update(facts.id) {
+            $0.name = facts.name
+            $0.handle = facts.handle
+            $0.picture = picture
+        }
+        if let old = self.picture(before), before.picture != picture { try? FileManager.default.removeItem(at: old) }
     }
 
     func picture(_ channel: Channel) -> URL? {
@@ -106,29 +159,20 @@ final class Channels {
     private func signIn(with client: GoogleClient) async throws -> Connected {
         let tokens = try await youtube.signIn(with: client, open: open)
         let facts = try await youtube.channel(using: tokens.access)
-        var pictureData: Data?
-        if let address = facts.picture { pictureData = try? await youtube.picture(at: address) }
+        let picture = await load(facts.picture)
         try Task.checkCancellation()
         do {
             try youtube.keep(tokens, for: facts.id)
         } catch {
             throw ConnectProblem.notKept(error.localizedDescription)
         }
-        let picture = pictureData.flatMap { keepPicture($0, of: facts.id) }
         guard let before = channel(facts.id) else {
-            let channel = Channel(id: facts.id, name: facts.name, handle: facts.handle, picture: picture ?? "")
-            try save(list + [channel])
+            let file = picture.flatMap { keepPicture($0, of: facts.id) } ?? ""
+            try save(list + [Channel(id: facts.id, name: facts.name, handle: facts.handle, picture: file)])
             return .new(facts.id)
         }
-        try update(facts.id) {
-            $0.name = facts.name
-            $0.handle = facts.handle
-            $0.picture = picture ?? before.picture
-            $0.status = .connected
-        }
-        if let old = self.picture(before), before.picture != channel(facts.id)?.picture {
-            try? FileManager.default.removeItem(at: old)
-        }
+        try take(facts, picture: picture)
+        try update(facts.id) { $0.status = .connected }
         return before.status == .removed ? .back(facts.id) : .renewed(facts.id)
     }
 

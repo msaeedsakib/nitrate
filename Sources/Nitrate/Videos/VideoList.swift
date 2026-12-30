@@ -38,23 +38,35 @@ struct VideoList: View {
             if videos.isEmpty && damaged.isEmpty { empty }
         }
         .toolbar {
-            Button("New video", systemImage: "plus") { model.page = .newVideo(channel: nil) }
+            if !isOfChannel {
+                Button("New video", systemImage: "plus") { model.page = .newVideo(channel: nil) }
+            }
         }
         .asks(for: $deletion)
     }
 
+    private var isOfChannel: Bool {
+        if case .channel = owner { true } else { false }
+    }
+
     private var empty: some View {
         ContentUnavailableView {
-            Label(owner == nil ? "No videos yet" : "No videos in Other", systemImage: owner == nil ? "film.stack" : "tray")
+            Label(owner == .other ? "No videos in Other" : "No videos yet", systemImage: owner == .other ? "tray" : "film.stack")
         } description: {
-            Text(
-                owner == nil
-                    ? "Start a new video here or ask your connected agent to make one."
-                    : "For a video without a YouTube channel, choose Other when you start a new video or ask your connected agent to make one for Other."
-            )
+            switch owner {
+            case nil: Text("Start a new video here or ask your connected agent to make one.")
+            case .other:
+                Text(
+                    "For a video without a YouTube channel, choose Other when you start a new video or ask your connected agent to make one for Other."
+                )
+            case .channel(let id):
+                Text("Click New video or ask your agent to make a video for “\(model.channels.channel(id)?.name ?? id)”.")
+            }
         } actions: {
             HStack {
-                Button("New video") { model.page = .newVideo(channel: nil) }.buttonStyle(.borderedProminent)
+                if !isOfChannel {
+                    Button("New video") { model.page = .newVideo(channel: nil) }.buttonStyle(.borderedProminent)
+                }
                 Button("Connect an agent") { model.page = .connectAgent }
             }
         }
@@ -69,7 +81,7 @@ private struct VideoRow: View {
     private var owner: String {
         switch video.owner {
         case .other: "Other"
-        case .channel(let id): id
+        case .channel(let id): model.channels.channel(id)?.name ?? id
         }
     }
 

@@ -52,6 +52,8 @@ final class YouTube: Sendable {
     let client: @Sendable () throws -> GoogleClient?
     private let keychain: Keychain
     private let access = Mutex<[String: Tokens]>([:])
+    /// Is told of a channel whose sign-in is lost.
+    @MainActor var lost: (String) -> Void = { _ in }
 
     init(
         address: URL, signIn: URL, token: URL, client: @escaping @Sendable () throws -> GoogleClient?, keychain: Keychain
@@ -85,25 +87,46 @@ final class YouTube: Sendable {
             // YouTube can stop taking a token before its time.
             if answer.1.statusCode != 401 { return answer }
         }
-        guard let client = try client(), let refresh = try keychain.read(Self.entry(channel)) else {
-            throw YouTubeProblem.signInLost
-        }
+        let refresh = try keychain.read(Self.entry(channel))
+        guard let client = try client(), let refresh else { throw await signInLost(refresh, of: channel) }
         let (data, response) = try await askForTokens([
             "client_id": client.id, "client_secret": client.secret, "grant_type": "refresh_token", "refresh_token": refresh,
         ])
         guard response.statusCode == 200 else {
-            if Failure(data, response).reason == "invalid_grant" { throw YouTubeProblem.signInLost }
+            if Failure(data, response).reason == "invalid_grant" { throw await signInLost(refresh, of: channel) }
             return (data, response)
         }
         let tokens = try Self.tokens(in: data)
         access.withLock { $0[channel] = tokens }
         let answer = try await Self.perform(request, with: tokens.access)
-        if answer.1.statusCode == 401 { throw YouTubeProblem.signInLost }
+        if answer.1.statusCode == 401 { throw await signInLost(refresh, of: channel) }
         return answer
+    }
+
+    /// Tells of it, unless the user has signed in again while Google was refusing the old sign-in.
+    @MainActor private func signInLost(_ refresh: String?, of channel: String) -> YouTubeProblem {
+        if let kept = try? keychain.read(Self.entry(channel)), kept != refresh { return .signInLost }
+        lost(channel)
+        return .signInLost
     }
 
     /// The channel that was picked at Google.
     func channel(using token: String) async throws -> ChannelFacts {
+        let (data, response) = try await Self.perform(channelRequest, with: token)
+        return try Self.facts(in: Self.accepted(data, response))
+    }
+
+    /// What YouTube says now about a channel that is connected.
+    func channel(_ id: String) async throws -> ChannelFacts {
+        try await Self.facts(in: send(channelRequest, for: id))
+    }
+
+    private var channelRequest: URLRequest {
+        let query = [URLQueryItem(name: "part", value: "snippet"), URLQueryItem(name: "mine", value: "true")]
+        return URLRequest(url: address.appending(path: "youtube/v3/channels").appending(queryItems: query))
+    }
+
+    private static func facts(in data: Data) throws -> ChannelFacts {
         struct Answer: Decodable {
             struct Channel: Decodable {
                 struct Snippet: Decodable {
@@ -117,12 +140,7 @@ final class YouTube: Sendable {
             }
             let items: [Channel]?
         }
-        let query = [URLQueryItem(name: "part", value: "snippet"), URLQueryItem(name: "mine", value: "true")]
-        let request = URLRequest(url: address.appending(path: "youtube/v3/channels").appending(queryItems: query))
-        let (data, response) = try await Self.perform(request, with: token)
-        guard let found = try Self.read(Answer.self, in: Self.accepted(data, response)).items?.first else {
-            throw ConnectProblem.noChannel
-        }
+        guard let found = try read(Answer.self, in: data).items?.first else { throw ConnectProblem.noChannel }
         let pictures = found.snippet.thumbnails ?? [:]
         return ChannelFacts(
             id: found.id, name: found.snippet.title,
@@ -142,6 +160,12 @@ final class YouTube: Sendable {
     func keep(_ tokens: Tokens, for channel: String) throws {
         if let refresh = tokens.refresh { try keychain.write(Self.entry(channel), refresh) }
         access.withLock { $0[channel] = tokens }
+    }
+
+    /// Deletes the sign-in of a channel.
+    func forget(_ channel: String) throws {
+        access.withLock { $0[channel] = nil }
+        try keychain.remove(Self.entry(channel))
     }
 
     func tokens(for code: String, verifier: String, back: String, client: GoogleClient) async throws -> Tokens {

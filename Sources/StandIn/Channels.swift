@@ -36,6 +36,14 @@ extension StandIn {
         var access: [String: (channel: String?, ends: Date)] = [:]
     }
 
+    /// No longer accepts what it gave for the sign-ins of a channel until now.
+    public func revoke(_ channel: String) {
+        state.withLock {
+            $0.signIns.refresh = $0.signIns.refresh.filter { $0.value != channel }
+            $0.signIns.access = $0.signIns.access.filter { $0.value.channel != channel }
+        }
+    }
+
     /// Google's page, where the user is always as quick as told.
     func signInPage(_ request: Request, _ behavior: Behavior) -> Response {
         let query = request.query

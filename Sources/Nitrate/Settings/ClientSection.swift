@@ -7,6 +7,7 @@ struct ClientSection: View {
     @Local private var secret = ""
     @Local private var isReplacing = false
     @Local private var missing: Missing?
+    @Local private var warns = false
     /// Why the client could not be saved or removed.
     @Local private var problem: String?
     let channels: Channels
@@ -43,7 +44,13 @@ struct ClientSection: View {
                         problem = nil
                         isReplacing = true
                     }
-                    Button("Remove client…", action: remove)
+                    Button("Remove client…") { warned(remove) }
+                }
+                .alert("Remove the Google API client?", isPresented: $warns) {
+                    Button("Remove", role: .destructive, action: remove)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    warning
                 }
             } else {
                 entry
@@ -79,23 +86,43 @@ struct ClientSection: View {
 
     @ViewBuilder private var entry: some View {
         TextField("Client ID", text: $id, prompt: Text("Paste your client ID"))
-            .onSubmit(save)
+            .onSubmit(check)
         if missing == .id { Warning(text: "Enter your client ID.") }
         SecureField("Client secret", text: $secret, prompt: Text("Paste your client secret"))
-            .onSubmit(save)
+            .onSubmit(check)
         if missing == .secret { Warning(text: "Enter your client secret.") }
         HStack {
             Spacer()
             if isReplacing { Button("Cancel", action: close) }
-            Button("Save", action: save).buttonStyle(.borderedProminent)
+            Button("Save", action: check).buttonStyle(.borderedProminent)
+        }
+        .alert("Replace the Google API client?", isPresented: $warns) {
+            Button("Replace", role: .destructive, action: save)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            warning
         }
     }
 
-    private func save() {
-        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var warning: Text {
+        Text(
+            "Nitrate will delete the saved sign-ins from Keychain. You’ll need to sign in again for every channel. Your videos and channel identities will stay in Nitrate."
+        )
+    }
+
+    /// Asks first when channels would lose their sign-ins.
+    private func warned(_ change: () -> Void) {
+        if channels.list.contains(where: { $0.status == .connected }) { warns = true } else { change() }
+    }
+
+    private func check() {
+        id = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         missing = id.isEmpty ? .id : secret.isEmpty ? .secret : nil
-        guard missing == nil else { return }
+        if missing == nil { warned(save) }
+    }
+
+    private func save() {
         do {
             try channels.enterClient(id: id, secret: secret)
             close()

@@ -35,6 +35,21 @@ private struct Bar: View {
     var body: some View {
         List(selection: selection) {
             Label("All videos", systemImage: "film.stack").tag(Page.allVideos)
+            ForEach(model.channels.present) { channel in
+                HStack {
+                    Label {
+                        Text(channel.name)
+                    } icon: {
+                        ChannelPicture(channel: channel, size: 18)
+                    }
+                    if channel.status == .needsSignIn {
+                        Spacer()
+                        NeedsSignIn(channel: channel).labelStyle(.iconOnly)
+                    }
+                }
+                .lineLimit(1)
+                .tag(Page.channel(channel.id))
+            }
             Label("Other", systemImage: "tray").tag(Page.other)
             Label("Channels", systemImage: "person.2.crop.square.stack").tag(Page.channels)
             Label("Styles", systemImage: "paintpalette").tag(Page.styles)
@@ -73,7 +88,7 @@ private struct PageView: View {
             } else {
                 VideoFields(video: id)
             }
-        case .channel(let id): Color.clear.navigationTitle(model.channels.channel(id)?.name ?? "")
+        case .channel(let id): VideoList(owner: .channel(id)).navigationTitle(model.channels.channel(id)?.name ?? "")
         case .form: Color.clear.navigationTitle("")
         }
     }
