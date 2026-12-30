@@ -19,6 +19,8 @@ struct Channel: Codable, Identifiable, Sendable {
     var identity: Identity?
     /// The settings its last upload was uploaded with.
     var lastUpload: FormValues?
+    /// As they were last read from YouTube.
+    var playlists: [Playlist]?
 }
 
 /// What a sign-in did, with the ID of the channel that was picked at Google.

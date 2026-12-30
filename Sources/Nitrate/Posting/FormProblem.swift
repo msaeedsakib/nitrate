@@ -53,8 +53,13 @@ extension FormValues {
 }
 
 extension Video {
+    /// Playlists the channel no longer has are left out.
     func formValues(on channel: Channel?) -> FormValues {
-        form.values(last: channel?.lastUpload)
+        var values = form.values(last: channel?.lastUpload)
+        if let there = channel?.playlists {
+            values.playlists = values.playlists.compactMap { chosen in there.first { $0.id == chosen.id } }
+        }
+        return values
     }
 
     /// Everything that keeps the video from being posted to its channel. One that needs sign-in does not, since the upload

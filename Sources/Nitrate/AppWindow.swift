@@ -22,15 +22,16 @@ final class AppWindow: NSWindow {
     private var isTyping: Bool { (firstResponder as? NSTextView)?.isEditable == true }
 
     @objc func undo(_ sender: Any?) {
-        if isTyping { firstResponder?.undoManager?.undo() } else { edits()?.undo() }
+        if !isTyping, let edits = edits() { edits.undo() } else { firstResponder?.undoManager?.undo() }
     }
 
     @objc func redo(_ sender: Any?) {
-        if isTyping { firstResponder?.undoManager?.redo() } else { edits()?.redo() }
+        if !isTyping, let edits = edits() { edits.redo() } else { firstResponder?.undoManager?.redo() }
     }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard !isTyping else { return super.validateMenuItem(item) }
+        // Without edits they are for the texts of the window, which `NSWindow` knows about.
+        guard !isTyping, edits() != nil else { return super.validateMenuItem(item) }
         switch item.action {
         case #selector(undo(_:)):
             item.title = UndoManager().undoMenuItemTitle

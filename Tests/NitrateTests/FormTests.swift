@@ -71,6 +71,39 @@ final class FormTests {
         #expect(Library(places: Places(home: home)).video(id)?.form == form)
     }
 
+    @Test func playlistsStayWithTheirChannel() throws {
+        let kettle = Channel(id: "UCmadeup-kettle", name: "The Quiet Kettle", handle: nil, picture: "")
+        let tram = Channel(
+            id: "UCmadeup-tram", name: "Tram Window Stories", handle: nil, picture: "",
+            lastUpload: FormValues(playlists: [Playlist(id: "PLtram", title: "Trams")], madeForKids: true))
+        let kitchen = [Playlist(id: "PLmadeup", title: "Kitchen")]
+        func make() throws -> UUID {
+            let video = NewVideo(name: "Steam", owner: .channel(kettle.id), kind: .short, shape: .vertical)
+            let id = try library.create(video).id
+            try library.setForm(id) {
+                $0.title = "Why kettles sing"
+                $0.category = .id("27")
+                $0.choose(kitchen, of: kettle.id)
+            }
+            return id
+        }
+
+        for stops in [[Owner.channel(tram.id)], [.other, .channel(tram.id)]] {
+            let id = try make()
+            for stop in stops { try library.move(id, to: stop) }
+            let values = library.video(id)?.formValues(on: tram)
+            #expect(values?.playlists == [])
+            #expect(values?.title == "Why kettles sing")
+            #expect(values?.category == .id("27"))
+            #expect(values?.madeForKids == true)
+        }
+
+        let id = try make()
+        try library.move(id, to: .other)
+        try library.move(id, to: .channel(kettle.id))
+        #expect(library.video(id)?.formValues(on: kettle).playlists == kitchen)
+    }
+
     @Test func tagsAreCountedAsYouTubeDoes() {
         #expect(FormValues.count(["vending machine", "chips", "how it works"]) == 38)
         #expect(FormValues.count([]) == 0)

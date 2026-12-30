@@ -1,8 +1,6 @@
 import Foundation
-import ImageIO
 import LocalHTTP
 import MCP
-import UniformTypeIdentifiers
 
 /// The MCP server that agents on this Mac connect to. It works as long as the app is open, with or without the window.
 @MainActor @Observable
@@ -115,13 +113,7 @@ extension ToolAnswer {
             case .json(let value):
                 return .text(String(decoding: try JSONEncoder.forAgents.encode(value), as: UTF8.self))
             case .picture(let picture, let text):
-                let png = NSMutableData()
-                guard let file = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                CGImageDestinationAddImage(file, picture, nil)
-                guard CGImageDestinationFinalize(file) else { throw CocoaError(.fileWriteUnknown) }
-                return CallTool.Result(content: [.image(png as Data, mimeType: "image/png"), .text(text)])
+                return CallTool.Result(content: [.image(try picture.file(as: .png), mimeType: "image/png"), .text(text)])
             }
         }
     }

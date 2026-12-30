@@ -218,11 +218,6 @@ final class JobLine {
         if let error = error as? AVError, let more = (error as NSError).localizedFailureReason {
             return "\(error.localizedDescription). \(more)"
         }
-        guard let failure = error as? SceneFailure else { return error.localizedDescription }
-        return switch failure.scene {
-        case Stage.captionsPage: "Couldn’t show the captions. \(failure.message)"
-        case Stage.ownPage: "Couldn’t show the clips, pictures and text on top. \(failure.message)"
-        default: "The scene “\(failure.scene)” stopped working. \(failure.message)"
-        }
+        return error.localizedDescription
     }
 }

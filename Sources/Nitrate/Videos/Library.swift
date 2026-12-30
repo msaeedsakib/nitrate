@@ -20,6 +20,8 @@ final class Library {
     @ObservationIgnored var takenIn: [(UUID) -> Void] = []
     /// Called after a video got another owner.
     @ObservationIgnored var moved: [(UUID) -> Void] = []
+    /// Called after a video got another thumbnail, or none.
+    @ObservationIgnored var gotThumbnail: [(UUID) -> Void] = []
 
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let trash: URL?
@@ -92,10 +94,12 @@ final class Library {
         guard video != old else { return }
         try write(video)
         videos[index] = video
+        if video.thumbnail != old.thumbnail { gotThumbnail.forEach { $0(id) } }
     }
 
     /// Changes who a video is for, together with other fields. From "Other" to a channel it gets the kind that fits its shape,
-    /// and a Saved one becomes Ready. In "Other" it has no kind and keeps its shape.
+    /// and a Saved one becomes Ready. In "Other" it has no kind and keeps its shape. Playlists that were chosen for another
+    /// channel are emptied.
     func move(_ id: UUID, to owner: Owner, also change: (inout Video) throws -> Void = { _ in }) throws {
         guard let old = video(id) else { throw Problem.noSuchVideo }
         let moves = old.owner != owner
@@ -105,6 +109,9 @@ final class Library {
                 $0.owner = owner
                 $0.kind = owner == .other ? nil : $0.kind ?? $0.shape.kind
                 if owner != .other, $0.status == .saved { $0.status = .ready }
+                if let channel = owner.channel, let before = $0.form.playlistsOf, before != channel {
+                    $0.form.choose([], of: channel)
+                }
             }
             try change(&$0)
         }

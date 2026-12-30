@@ -38,7 +38,7 @@ struct Row<Content: View, Items: View>: View {
     }
 }
 
-struct Thumbnail: View {
+struct ListPicture: View {
     let picture: NSImage?
     let symbol: String
     var width = 80.0

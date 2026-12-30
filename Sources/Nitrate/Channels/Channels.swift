@@ -6,6 +6,8 @@ import Foundation
 final class Channels {
     /// In the order they were connected, the removed ones too.
     private(set) var list: [Channel] = []
+    /// Those a video can be given, as they were last read from YouTube.
+    private(set) var categories: [Category] = []
     /// What is shown of the Google API client: its ID and the last characters of its secret.
     private(set) var client: (id: String, ending: String)?
     /// Why the client's secret could not be read from the Keychain.
@@ -25,6 +27,7 @@ final class Channels {
 
     private struct Stored: Codable {
         var channels: [Channel]
+        var categories: [Category]?
     }
 
     /// `open` shows Google's page in the browser.
@@ -41,6 +44,7 @@ final class Channels {
         }
         if let stored = try? JSONFile.read(Stored.self, from: file) {
             list = stored.channels
+            categories = stored.categories ?? []
         } else {
             // A list that cannot be read is kept under another name.
             try? FileManager.default.moveItem(
@@ -175,8 +179,26 @@ final class Channels {
 
     private func save(_ channels: [Channel]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONFile.write(Stored(channels: channels), to: file)
+        try JSONFile.write(Stored(channels: channels, categories: categories), to: file)
         list = channels
+    }
+
+    // MARK: What a form offers
+
+    /// Reads the playlists a channel has now. The forms of its videos follow them.
+    @discardableResult
+    func readPlaylists(of id: String) async throws -> [Playlist] {
+        let playlists = try await youtube.playlists(of: id)
+        try update(id) { $0.playlists = playlists }
+        return playlists
+    }
+
+    /// Reads YouTube's categories for the Mac's region.
+    @discardableResult
+    func readCategories(for id: String) async throws -> [Category] {
+        categories = try await youtube.categories(region: Locale.current.region?.identifier ?? "US", for: id)
+        try save(list)
+        return categories
     }
 
     // MARK: Connecting

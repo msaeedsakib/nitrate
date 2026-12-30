@@ -76,7 +76,7 @@ private struct VideoRow: View {
 
     var body: some View {
         Row(name: video.name, open: open) {
-            Thumbnail(picture: model.pictures.picture(of: video), symbol: "film")
+            ListPicture(picture: model.pictures.picture(of: video), symbol: "film")
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.name).font(.headline)
                 Text(model.channels.name(of: video.owner)).foregroundStyle(.secondary)
@@ -125,7 +125,7 @@ private struct DamagedRow: View {
 
     var body: some View {
         Row(name: folder.lastPathComponent, open: nil) {
-            Thumbnail(picture: nil, symbol: "exclamationmark.triangle")
+            ListPicture(picture: nil, symbol: "exclamationmark.triangle")
             VStack(alignment: .leading, spacing: 3) {
                 Text(folder.lastPathComponent).font(.headline)
                 Text("Nitrate can’t read this video’s folder, but you can view it in Finder or delete it.")

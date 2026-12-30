@@ -123,8 +123,32 @@ extension StandIn {
             return .json(200, [
                 "kind": "youtube#channelListResponse", "items": [["id": channel.id, "snippet": snippet] as [String: Any]],
             ])
+        case ("GET", "/youtube/v3/playlists") where request.query["mine"] == "true":
+            let size = min(request.query["maxResults"].flatMap { Int($0) } ?? 5, 50)
+            let start = request.query["pageToken"].flatMap { Int($0) } ?? 0
+            let numbers = (1...max(behavior.playlists, 1)).prefix(behavior.playlists).dropFirst(start).prefix(size)
+            var answer: [String: Any] = [
+                "kind": "youtube#playlistListResponse",
+                "items": numbers.map { ["id": "PL\(id ?? "")-\($0)", "snippet": ["title": Self.playlist($0)]] as [String: Any] },
+            ]
+            if start + size < behavior.playlists { answer["nextPageToken"] = "\(start + size)" }
+            return .json(200, answer)
+        case ("GET", "/youtube/v3/videoCategories") where request.query["regionCode"]?.count == 2:
+            let categories = [
+                ("1", "Film & Animation", true), ("18", "Short Movies", false), ("22", "People & Blogs", true),
+                ("26", "Howto & Style", true), ("27", "Education", true), ("28", "Science & Technology", true),
+            ]
+            return .json(200, [
+                "kind": "youtube#videoCategoryListResponse",
+                "items": categories.map { ["id": $0, "snippet": ["title": $1, "assignable": $2]] as [String: Any] },
+            ])
         default: return .refusal(404, "notFound", "The stand-in does not know \(request.method) \(request.path).")
         }
+    }
+
+    private static func playlist(_ number: Int) -> String {
+        let names = ["Kitchen Sounds", "Small Machines", "Rainy Day Repairs"]
+        return number <= names.count ? names[number - 1] : "Shelf \(number)"
     }
 
     func channelPicture(_ id: String, _ behavior: Behavior) -> Response {

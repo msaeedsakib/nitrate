@@ -35,6 +35,7 @@ struct FormPage: View {
                 }
             }
             FormFields(
+                video: video,
                 values: { (model.library.video(video.id) ?? video).formValues(on: channel) },
                 change: { change in
                     do { try model.library.setForm(video.id, change) } catch { failure = error.localizedDescription }

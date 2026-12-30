@@ -2,13 +2,21 @@ import CoreGraphics
 import Foundation
 
 /// A page that could not be drawn.
-struct SceneFailure: Error, Hashable {
+struct SceneFailure: LocalizedError, Hashable {
     /// The name of the scene, or `Stage.captionsPage` or `Stage.ownPage`.
     let scene: String
     /// The time the page was given: from the start of the uncut scene, or of the video for the other two pages.
     let moment: Double
     /// The page's own words.
     let message: String
+
+    var errorDescription: String? {
+        switch scene {
+        case Stage.captionsPage: "Couldn’t show the captions. \(message)"
+        case Stage.ownPage: "Couldn’t show the clips, pictures and text on top. \(message)"
+        default: "The scene “\(scene)” stopped working. \(message)"
+        }
+    }
 }
 
 /// Something that went wrong in a page, also when it could be drawn all the same.
@@ -23,7 +31,7 @@ struct SceneNote: Hashable {
 @MainActor
 final class Stage {
     nonisolated static let captionsPage = "captions page"
-    static let ownPage = "clips, pictures and texts on top"
+    nonisolated static let ownPage = "clips, pictures and texts on top"
 
     private enum Key: Hashable {
         case scene(String), own, captions

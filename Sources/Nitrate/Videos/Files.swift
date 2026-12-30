@@ -35,7 +35,7 @@ extension Library {
 
     /// Away from the main thread, since footage from another disk takes its time.
     @concurrent
-    private nonisolated static func copy(_ file: URL, into folder: URL) async throws -> URL {
+    nonisolated static func copy(_ file: URL, into folder: URL) async throws -> URL {
         let disk = FileManager.default
         let original = try URL(resolvingAliasFileAt: file, options: [.withoutUI, .withoutMounting])
         if try original.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true { throw Folder() }

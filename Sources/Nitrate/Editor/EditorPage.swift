@@ -171,7 +171,7 @@ private struct OpenVideo: View {
         GeometryReader { place in
             ZStack {
                 ZStack {
-                    ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
+                    ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { PreviewScreen(preview: $0) }
                     Failures(preview: preview)
                 }
                 .contentShape(.rect)
@@ -188,7 +188,8 @@ private struct OpenVideo: View {
     }
 }
 
-private struct Screen: NSViewRepresentable {
+/// The picture of a preview.
+struct PreviewScreen: NSViewRepresentable {
     let preview: Preview
 
     func makeNSView(context: Context) -> PreviewView { preview.view }

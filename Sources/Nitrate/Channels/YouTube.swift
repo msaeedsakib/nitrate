@@ -149,6 +149,50 @@ final class YouTube: Sendable {
             picture: (pictures["medium"] ?? pictures["high"] ?? pictures["default"])?.url)
     }
 
+    /// All playlists the channel has, in YouTube's order.
+    func playlists(of channel: String) async throws -> [Playlist] {
+        struct Page: Decodable {
+            struct Listed: Decodable {
+                struct Snippet: Decodable { let title: String }
+                let id: String
+                let snippet: Snippet
+            }
+            let items: [Listed]?
+            let nextPageToken: String?
+        }
+        var playlists: [Playlist] = []
+        var next: String?
+        repeat {
+            var query = [("part", "snippet"), ("mine", "true"), ("maxResults", "50")].map(URLQueryItem.init)
+            if let next { query.append(URLQueryItem(name: "pageToken", value: next)) }
+            let url = address.appending(path: "youtube/v3/playlists").appending(queryItems: query)
+            let page = try await Self.read(Page.self, in: send(URLRequest(url: url), for: channel))
+            playlists += (page.items ?? []).map { Playlist(id: $0.id, title: $0.snippet.title) }
+            next = page.nextPageToken
+        } while next?.isEmpty == false
+        return playlists
+    }
+
+    /// The categories a video can be given in a region, such as `US`.
+    func categories(region: String, for channel: String) async throws -> [Category] {
+        struct Answer: Decodable {
+            struct Listed: Decodable {
+                struct Snippet: Decodable {
+                    let title: String
+                    let assignable: Bool?
+                }
+                let id: String
+                let snippet: Snippet
+            }
+            let items: [Listed]?
+        }
+        let query = [("part", "snippet"), ("regionCode", region)].map(URLQueryItem.init)
+        let url = address.appending(path: "youtube/v3/videoCategories").appending(queryItems: query)
+        let answer = try await Self.read(Answer.self, in: send(URLRequest(url: url), for: channel))
+        return (answer.items ?? []).filter { $0.snippet.assignable == true }
+            .map { Category(id: $0.id, title: $0.snippet.title) }
+    }
+
     func picture(at address: URL) async throws -> Data {
         let (data, response) = try await Self.perform(URLRequest(url: address))
         return try Self.accepted(data, response)

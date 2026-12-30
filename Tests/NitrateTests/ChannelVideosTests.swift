@@ -117,6 +117,25 @@ final class ChannelVideosTests {
         #expect(model.library.videos.map(\.owner) == [.other])
     }
 
+    @Test func onlyAPublicVideoGetsADate() async throws {
+        let id = try video(for: kettle)
+        try model.library.setForm(id) { $0.visibility = .private }
+        let before = model.library.video(id)
+        let date = "2100-01-31T18:00"
+        let problem = await #expect(throws: ToolProblem.self) {
+            try await self.call(
+                "update_post",
+                ["video": .string(id.uuidString), "title": "Steam", "visibility": "unlisted", "when": .string(date)])
+        }
+        #expect(problem?.message.contains("Only a public video can have a date") == true)
+        #expect(model.library.video(id) == before)
+
+        try await call("update_post", ["video": .string(id.uuidString), "when": .string(date)])
+        let form = model.library.video(id)?.form
+        #expect(form?.visibility == .public)
+        #expect(form?.when?.date?.formatted(Date.ISO8601FormatStyle(timeZone: .current)).hasPrefix(date) == true)
+    }
+
     @Test func aVoiceOverGoesByTheIdentity() async throws {
         try await model.models.enter("a key for the tests")
         let id = try video(for: kettle)

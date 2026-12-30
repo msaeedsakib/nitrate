@@ -32,6 +32,12 @@ struct Playlist: Hashable, Codable, Identifiable, Sendable {
     var title: String
 }
 
+/// One of YouTube's that a video can be given.
+struct Category: Hashable, Codable, Identifiable, Sendable {
+    let id: String
+    let title: String
+}
+
 /// What the user or the agent set for posting a video. A field that is `nil` was not set, which is not the same as one that
 /// was emptied.
 struct Form: Hashable, Codable, Sendable {
@@ -58,6 +64,11 @@ struct Form: Hashable, Codable, Sendable {
     var paidPromotion: Bool?
     var embedding: Bool?
     var licence: Licence?
+
+    mutating func choose(_ playlists: [Playlist], of channel: String?) {
+        self.playlists = playlists
+        playlistsOf = channel
+    }
 
     /// Fills in what was not set from the last upload of the channel, or with what a form starts with. What belongs to one
     /// video alone never comes from another.
@@ -91,6 +102,11 @@ struct FormValues: Hashable, Codable, Sendable {
     var paidPromotion = false
     var embedding = true
     var licence = Licence.youtube
+
+    /// The tags in a text that has commas between them.
+    static func tags(in text: String) -> [String] {
+        text.split { $0 == "," || $0.isNewline }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
 }
 
 extension Library {

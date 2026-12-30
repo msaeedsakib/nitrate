@@ -124,6 +124,14 @@ final class GoogleAI: Sendable {
         return result
     }
 
+    /// Has something written that answers with a text.
+    func write(_ request: MediaRequest) async throws -> String {
+        guard let content = try await content(of: send(request, inBackground: false)) else {
+            throw GoogleProblem(reason: "Google did not finish it.", refused: true)
+        }
+        return content.compactMap(\.text).joined()
+    }
+
     /// Has something made in the background and gives the ID to ask for it with.
     func begin(_ request: MediaRequest) async throws -> String {
         try await send(request, inBackground: true).id

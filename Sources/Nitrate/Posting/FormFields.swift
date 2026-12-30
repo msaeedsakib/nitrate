@@ -2,9 +2,16 @@ import SwiftUI
 
 /// YouTube's settings of a video, as sections of a grouped form.
 struct FormFields: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.undoManager) private var undo
     @Local private var showsMore = false
     /// What stands in the field for tags, with commas and spaces that the tags themselves do not have.
     @Local private var typedTags = ""
+    /// The texts that are being written again.
+    @Local private var writing: [WrittenField: Task<Void, Never>] = [:]
+    /// Why a text could not be written again.
+    @Local private var notWritten: [WrittenField: String] = [:]
+    let video: Video
     /// What the fields show at this moment.
     let values: () -> FormValues
     let change: (_ change: (inout Form) -> Void) -> Void
@@ -15,27 +22,39 @@ struct FormFields: View {
             TextField("Title", text: field(\.title, \.title), prompt: Text("Give your video a title"), axis: .vertical)
                 .labelsHidden()
         } header: {
-            Text("Title")
+            header(.title)
         } footer: {
-            Left(count: now.titleLeft)
+            footer(.title, left: now.titleLeft, help: model.models.why(.writing))
+        }
+        // Not in a view that goes away while the user scrolls.
+        .onDisappear {
+            writing.values.forEach { $0.cancel() }
+            undo?.removeAllActions(withTarget: model)
         }
         Section {
             LongText(
                 label: "Description", hint: "Tell viewers about your video", text: field(\.description, \.description),
                 height: 120)
         } header: {
-            Text("Description")
+            header(.description)
         } footer: {
-            Left(count: now.descriptionLeft)
+            footer(.description, left: now.descriptionLeft)
         }
         Section {
             TextField("Tags", text: tags, prompt: Text("Separate tags with commas."), axis: .vertical).labelsHidden()
         } header: {
-            Text("Tags")
+            header(.tags)
         } footer: {
-            Left(
-                count: now.tagsLeft,
+            footer(
+                .tags, left: now.tagsLeft,
                 help: "YouTube counts the commas between tags and adds two characters for each tag that contains a space.")
+        }
+        ThumbnailFields(video: video, thumbnail: now.thumbnail) { path in change { $0.thumbnail = path } }
+        Section {
+            PlaylistsField(channel: video.owner.channel, chosen: now.playlists) { playlists in
+                change { $0.choose(playlists, of: video.owner.channel) }
+            }
+            CategoryField(channel: video.owner.channel, category: field(\.category, \.category))
         }
         Section {
             Picker(selection: field(\.visibility, \.visibility)) {
@@ -97,6 +116,62 @@ struct FormFields: View {
         }
     }
 
+    private func header(_ field: WrittenField) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(field.name)
+            Spacer()
+            Group {
+                if writing[field] != nil {
+                    Text(field.waiting).foregroundStyle(.secondary)
+                } else {
+                    let why = model.models.why(.writing)
+                    Button(field.again, systemImage: "sparkles") { writing[field] = Task { await write(field) } }
+                        .buttonStyle(.borderless)
+                        .disabled(why != nil)
+                        .help(
+                            why
+                                ?? "Google uses your request, the channel identity, the captions and four pictures from the video. You can undo the change."
+                        )
+                }
+            }
+            .font(.callout)
+        }
+    }
+
+    private func footer(_ field: WrittenField, left: Int, help: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Left(count: left, help: help)
+            if let reason = notWritten[field] {
+                Label("\(field.failed) \(reason)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private func write(_ field: WrittenField) async {
+        defer { writing[field] = nil }
+        notWritten[field] = nil
+        guard let name = model.models.model(for: .writing) else { return }
+        do {
+            let text = try await Writing.write(
+                field, for: video, model.channels.identity(of: video.owner), with: name, by: model.models.google)
+            try Task.checkCancellation()
+            replace(field, with: text)
+        } catch is CancellationError {
+        } catch {
+            notWritten[field] = error.localizedDescription
+        }
+    }
+
+    /// One step to undo, among those of the fields.
+    private func replace(_ field: WrittenField, with text: WrittenText) {
+        let before = field.text(in: values())
+        change(text.put)
+        undo?.registerUndo(withTarget: model) { _ in replace(field, with: before) }
+        undo?.setActionName(field.undone)
+    }
+
     private func field<Value>(
         _ shown: KeyPath<FormValues, Value> & Sendable, _ set: WritableKeyPath<Form, Value?> & Sendable
     ) -> Binding<Value> {
@@ -107,16 +182,12 @@ struct FormFields: View {
         Binding(
             get: {
                 let tags = values().tags
-                return Self.tags(in: typedTags) == tags ? typedTags : tags.joined(separator: ", ")
+                return FormValues.tags(in: typedTags) == tags ? typedTags : tags.joined(separator: ", ")
             },
             set: { text in
                 typedTags = text
-                change { $0.tags = Self.tags(in: text) }
+                change { $0.tags = FormValues.tags(in: text) }
             })
-    }
-
-    private static func tags(in text: String) -> [String] {
-        text.split { $0 == "," || $0.isNewline }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// It starts with the next full hour that is at least an hour away.
@@ -175,6 +246,43 @@ private struct DateFields: View {
         .font(.callout)
         .foregroundStyle(.secondary)
     }
+}
+
+extension WrittenField {
+    fileprivate var name: String {
+        switch self {
+        case .title: "Title"
+        case .description: "Description"
+        case .tags: "Tags"
+        }
+    }
+
+    fileprivate var again: String {
+        switch self {
+        case .title: "Write title again"
+        case .description: "Write description again"
+        case .tags: "Write tags again"
+        }
+    }
+
+    fileprivate var waiting: String {
+        switch self {
+        case .title: "Writing a new title"
+        case .description: "Writing a new description"
+        case .tags: "Writing new tags"
+        }
+    }
+
+    fileprivate var failed: String {
+        switch self {
+        case .title: "Couldn’t write a new title."
+        case .description: "Couldn’t write a new description."
+        case .tags: "Couldn’t write new tags."
+        }
+    }
+
+    /// The Edit menu puts "Undo" before it.
+    fileprivate var undone: String { "Rewrite \(name)" }
 }
 
 extension Visibility {
