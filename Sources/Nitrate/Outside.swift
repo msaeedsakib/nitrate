@@ -1,9 +1,17 @@
 import AppKit
 import UserNotifications
 
-/// Everything that leaves the app: the browser, Finder, file windows, the Trash and notifications.
+/// Everything that leaves the app: the browser, the clipboard, Finder, file windows, the Trash and notifications.
 @MainActor
 enum Outside {
+    static func copy(_ text: String) {
+        #if DEBUG
+        if Hidden.isOn { return Hidden.say("outside copy \(text)") }
+        #endif
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     static func open(_ link: URL) {
         #if DEBUG
         if Hidden.isOn { return Hidden.say("outside open \(link.absoluteString)") }

@@ -4,6 +4,8 @@ import Foundation
 struct Places: Sendable {
     var videos = URL.moviesDirectory.appending(path: "Nitrate", directoryHint: .isDirectory)
     var support = URL.applicationSupportDirectory.appending(path: "Nitrate", directoryHint: .isDirectory)
+    /// What can be made again at any time.
+    var caches = URL.cachesDirectory.appending(path: "Nitrate", directoryHint: .isDirectory)
     nonisolated(unsafe) var preferences = UserDefaults.standard
     var keychainService = "com.irixsoft.nitrate"
     var port: UInt16 = 47823
@@ -26,6 +28,7 @@ struct Places: Sendable {
     init(home: URL) {
         videos = home.appending(path: "Movies/Nitrate", directoryHint: .isDirectory)
         support = home.appending(path: "Library/Application Support/Nitrate", directoryHint: .isDirectory)
+        caches = home.appending(path: "Library/Caches/Nitrate", directoryHint: .isDirectory)
         preferences = UserDefaults(suiteName: home.appending(path: "Library/Preferences/Nitrate").path)!
         keychainService += " \(home.path)"
         trash = home.appending(path: "Trash", directoryHint: .isDirectory)

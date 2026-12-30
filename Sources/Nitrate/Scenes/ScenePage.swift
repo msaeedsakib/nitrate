@@ -39,6 +39,9 @@ final class ScenePage: NSObject {
     /// Why the page cannot be opened.
     private var broken: SceneProblem?
     private var crashed = false
+    private var isLate = false
+    /// After a crash or a time limit nothing more can be asked of the page.
+    var isOver: Bool { crashed || isLate }
 
     init(page: String, folder: URL, width: Int, height: Int) {
         self.page = page.hasPrefix("/") ? page : "/\(page)"
@@ -95,10 +98,13 @@ final class ScenePage: NSObject {
         try await call("set", name, value)
     }
 
-    /// Gives the page the controls of the whole video and then its own that were changed.
-    func set(_ controls: [Control], _ values: [String: ControlValue]) async throws {
-        for control in controls { try await set(control.name, control.value) }
-        for (name, value) in values.sorted(by: { $0.key < $1.key }) { try await set(name, value) }
+    /// Gives the page the controls of the whole video and then its own that were changed. A value whose control is gone or
+    /// does not take it any more is left out.
+    func set(_ shared: [Control], _ values: [String: ControlValue]) async throws {
+        for control in shared { try await set(control.name, control.value) }
+        for control in controls {
+            if let value = values[control.name], control.takes(value) { try await set(control.name, value) }
+        }
     }
 
     func setCaptions(_ captions: [ShownCaption]) async throws {
@@ -171,6 +177,7 @@ final class ScenePage: NSObject {
         }
         let clock = Task {
             try await Task.sleep(for: limit)
+            isLate = true
             answer.finish(throwing: SceneProblem(late))
         }
         defer {
@@ -193,7 +200,7 @@ final class ScenePage: NSObject {
         guard let list = try await call("controls") as? String else { return }
         let read = Control.read(Data(list.utf8))
         controls = read.controls
-        for problem in read.problems { note("\(problem.place): \(problem.message)") }
+        for problem in read.problems { note(problem.words) }
     }
 
     private func note(_ error: String) {

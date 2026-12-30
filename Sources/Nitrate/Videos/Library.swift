@@ -12,6 +12,11 @@ final class Library {
     @ObservationIgnored var leaving: [(UUID) async -> Void] = []
     /// Called when a video is no longer there: deleted, moved out of the folder, or not readable any more.
     @ObservationIgnored var gone: [(UUID) -> Void] = []
+    /// Called before the user's contents are read to put an agent's change into them, so that an open editor writes its last
+    /// edits. Nothing else may change the contents from then until the version is taken in.
+    @ObservationIgnored var beforeTakingIn: [(UUID) -> Void] = []
+    /// Called after a version was taken in.
+    @ObservationIgnored var takenIn: [(UUID) -> Void] = []
 
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let trash: URL?
@@ -36,7 +41,7 @@ final class Library {
     /// The folder of the current version.
     func currentFolder(_ id: UUID) -> URL? {
         guard let video = video(id), let current = video.current else { return nil }
-        return video.folder.appending(path: "versions/\(current)", directoryHint: .isDirectory)
+        return video.versionFolder(current)
     }
 
     func create(_ new: NewVideo) throws -> Video {

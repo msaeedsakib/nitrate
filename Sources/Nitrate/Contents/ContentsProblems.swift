@@ -5,6 +5,8 @@ struct ContentsProblem: Error, Hashable {
     /// The part it is in, such as `scene 3 "Net"`, or `video.json` for the fields of the video itself.
     let place: String
     let message: String
+
+    var words: String { "\(place): \(message)" }
 }
 
 extension Contents {

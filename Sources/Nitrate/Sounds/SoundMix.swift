@@ -37,6 +37,11 @@ struct SoundMix {
         return try SoundMix(contents, sources, silence: silence)
     }
 
+    /// When the sound of a file ends, as in `lengths`.
+    static func length(of file: URL) async throws -> Double {
+        try await source(file).length
+    }
+
     private init(_ contents: Contents, _ sources: [String: Source], silence: Source) throws {
         assets = (sources.values + [silence]).flatMap { $0.tracks.map(\.asset) }
         lengths = sources.mapValues(\.length)
