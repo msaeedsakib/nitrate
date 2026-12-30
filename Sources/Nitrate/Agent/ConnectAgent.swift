@@ -6,7 +6,7 @@ struct ConnectAgent: View {
 
     var body: some View {
         let address = model.agentServer.address
-        Form {
+        SwiftUI.Form {
             if case .failed(let reason) = model.agentServer.state {
                 Section {
                     Label {

@@ -5,7 +5,11 @@ import Foundation
 @MainActor @Observable
 final class Channels {
     /// In the order they were connected, the removed ones too.
-    private(set) var list: [Channel] = []
+    private(set) var list: [Channel] = [] {
+        didSet { if list.map(\.status) != oldValue.map(\.status) { statusChanged.forEach { $0() } } }
+    }
+    /// Those a video can be given, as they were last read from YouTube.
+    private(set) var categories: [Category] = []
     /// What is shown of the Google API client: its ID and the last characters of its secret.
     private(set) var client: (id: String, ending: String)?
     /// Why the client's secret could not be read from the Keychain.
@@ -15,6 +19,8 @@ final class Channels {
     var isConnecting: Bool { connecting != nil }
     /// Called with the ID of a channel before it is marked as removed.
     @ObservationIgnored var removing: [(String) async -> Void] = []
+    /// Called when a channel was connected, lost its sign-in, was signed in to again or was removed.
+    @ObservationIgnored var statusChanged: [() -> Void] = []
 
     private var connecting: Task<Connected, any Error>?
     @ObservationIgnored private let youtube: YouTube
@@ -25,6 +31,7 @@ final class Channels {
 
     private struct Stored: Codable {
         var channels: [Channel]
+        var categories: [Category]?
     }
 
     /// `open` shows Google's page in the browser.
@@ -41,6 +48,7 @@ final class Channels {
         }
         if let stored = try? JSONFile.read(Stored.self, from: file) {
             list = stored.channels
+            categories = stored.categories ?? []
         } else {
             // A list that cannot be read is kept under another name.
             try? FileManager.default.moveItem(
@@ -98,8 +106,10 @@ final class Channels {
 
     /// Google no longer accepts the channel's sign-in.
     func lost(_ id: String) {
-        guard channel(id)?.status == .connected else { return }
-        try? update(id) { $0.status = .needsSignIn }
+        guard let index = list.firstIndex(where: { $0.id == id && $0.status == .connected }) else { return }
+        list[index].status = .needsSignIn
+        // When the disk is full the mark is there all the same, so that nothing goes on asking with the old sign-in.
+        try? save(list)
     }
 
     /// Its record stays, and nothing changes on YouTube.
@@ -175,8 +185,26 @@ final class Channels {
 
     private func save(_ channels: [Channel]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONFile.write(Stored(channels: channels), to: file)
+        try JSONFile.write(Stored(channels: channels, categories: categories), to: file)
         list = channels
+    }
+
+    // MARK: What a form offers
+
+    /// Reads the playlists a channel has now. The forms of its videos follow them.
+    @discardableResult
+    func readPlaylists(of id: String) async throws -> [Playlist] {
+        let playlists = try await youtube.playlists(of: id)
+        try update(id) { $0.playlists = playlists }
+        return playlists
+    }
+
+    /// Reads YouTube's categories for the Mac's region.
+    @discardableResult
+    func readCategories(for id: String) async throws -> [Category] {
+        categories = try await youtube.categories(region: Locale.current.region?.identifier ?? "US", for: id)
+        try save(list)
+        return categories
     }
 
     // MARK: Connecting

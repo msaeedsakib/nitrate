@@ -120,7 +120,7 @@ extension AgentTools {
         }
     }
 
-    private static let channel: Value = ["type": "string", "description": "The channel's ID, handle or name."]
+    static let channel: Value = ["type": "string", "description": "The channel's ID, handle or name."]
 
     private static func refusal(_ why: String) -> ToolProblem {
         ToolProblem(message: "\(why) Nothing was changed.")

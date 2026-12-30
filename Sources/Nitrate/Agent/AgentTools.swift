@@ -8,8 +8,9 @@ enum AgentTools {
         [
             getGuidance, listVideos(model), getVideo(model), createVideo(model), updateVideo(model), addFiles(model),
             startChange(model), look(model), handOver(model), saveVideo(model), listStyles(model), listChannels(model),
-            updateIdentity(model), makePicture(model), makeClip(model), extendClip(model), makeVoiceOver(model),
-            listVoices(model), makeVoice(model), makeMusic(model), getWordTimes(model),
+            updateIdentity(model), getPostOptions(model), updatePost(model), postVideo(model), updateOnYouTube(model),
+            makePicture(model), makeClip(model), extendClip(model), makeVoiceOver(model), listVoices(model), makeVoice(model),
+            makeMusic(model), getWordTimes(model),
         ]
     }
 

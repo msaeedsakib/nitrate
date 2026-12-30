@@ -39,14 +39,7 @@ extension AgentTools {
                 throw ToolProblem(message: "The folder \(folder.path) does not exist. Nothing was saved.")
             }
             let id = try model.line.save(video.id, to: place, keepsExisting: true).id
-            let reports = Task {
-                while let job = model.line.jobs.first(where: { $0.id == id }) {
-                    progress.report(job.progress, job.state == .waiting ? "Waiting for its turn" : "Making the file")
-                    try await Task.sleep(for: .seconds(1))
-                }
-            }
-            defer { reports.cancel() }
-            switch await model.line.outcome(of: id) {
+            switch await outcome(of: id, model, progress) {
             case .done(let job): return .json(Saved(path: (job.place ?? place).path))
             case .failed(let reason): throw ToolProblem(message: "The video was not saved. \(reason)")
             case .cancelled:
@@ -54,6 +47,31 @@ extension AgentTools {
                     message: "The user cancelled the save in Nitrate, or deleted the video. There is no file.")
             }
         }
+    }
+
+    /// Waits for the end of a job that was just added, and reports how far it is until then.
+    static func outcome(of id: UUID, _ model: AppModel, _ progress: ToolProgress) async -> JobOutcome {
+        let reports = Task {
+            while let job = model.line.jobs.first(where: { $0.id == id }) {
+                let step =
+                    switch job.state {
+                    case .waiting: "Waiting for its turn"
+                    case .uploading: "Uploading"
+                    default: "Making the file"
+                    }
+                // An upload has two steps.
+                let done =
+                    switch (job.type, job.state) {
+                    case (.save, _): job.progress
+                    case (.upload, .uploading): 0.5 + job.progress / 2
+                    case (.upload, _): job.progress / 2
+                    }
+                progress.report(done, JobAnswer(job).reason ?? step)
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        defer { reports.cancel() }
+        return await model.line.outcome(of: id)
     }
 
     /// Where the file goes when the agent gives a file or a folder.

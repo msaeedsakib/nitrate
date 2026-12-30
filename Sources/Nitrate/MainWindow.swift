@@ -18,6 +18,13 @@ struct MainWindow: View {
             model.signedIn ?? "",
             isPresented: Binding(get: { model.signedIn != nil }, set: { if !$0 { model.signedIn = nil } })
         ) {}
+        .alert("Discard unsent changes?", isPresented: Binding(get: { model.asksToLeave }, set: { _ in })) {
+            Button("Discard changes", role: .destructive) { model.leave(true) }
+            Button("Keep editing", role: .cancel) { model.leave(false) }
+        } message: {
+            let name = (model.postedForm?.video).flatMap(model.library.video)?.name ?? ""
+            Text("You’ll lose the changes you haven’t sent to YouTube for “\(name)”.")
+        }
         .sheet(isPresented: Binding(get: { model.channels.isConnecting }, set: { _ in })) {
             WaitingForGoogle(channels: model.channels)
         }
@@ -29,7 +36,7 @@ private struct Bar: View {
     @Environment(AppModel.self) private var model
 
     private var selection: Binding<Page?> {
-        Binding(get: { model.page }, set: { if let page = $0 { model.page = page } })
+        Binding(get: { model.askedPage ?? model.page }, set: { if let page = $0 { model.page = page } })
     }
 
     var body: some View {
@@ -90,7 +97,10 @@ private struct PageView: View {
             }
         case .channel(let id):
             if let channel = model.channels.channel(id) { ChannelPage(channel: channel).id(id) }
-        case .form: Color.clear.navigationTitle("")
+        case .form(let id):
+            if let video = model.library.video(id) { FormPage(video: video).id(id) }
+        case .again(let id):
+            if let video = model.library.video(id) { FormPage(video: video, isAgain: true).id(id) }
         }
     }
 }

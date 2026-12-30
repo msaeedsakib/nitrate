@@ -202,7 +202,7 @@ private struct Fields: View {
     let remove: (URL) -> Void
 
     var body: some View {
-        Form {
+        SwiftUI.Form {
             Section {
                 TextField(text: $name, prompt: Text("A name just for Nitrate")) { needed("Name", name.isEmpty) }
                     .focused($isNaming)

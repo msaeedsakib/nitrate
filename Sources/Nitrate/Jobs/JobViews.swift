@@ -11,13 +11,13 @@ struct LineInBar: View {
                 ForEach(unfinished.filter { $0.state != .waiting }) { job in
                     link(to: job) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Saving “\(name(of: job))”")
+                            Text(sentence(for: job))
                             ProgressView(value: job.progress).controlSize(.small)
                         }
                     }
                 }
                 ForEach(unfinished.filter { $0.state == .waiting }) { job in
-                    link(to: job) { Text("“\(name(of: job))” is waiting to save").foregroundStyle(.secondary) }
+                    link(to: job) { Text(sentence(for: job)).foregroundStyle(.secondary) }
                 }
             }
         }
@@ -28,10 +28,27 @@ struct LineInBar: View {
         model.library.video(job.video)?.name ?? job.name
     }
 
+    private func sentence(for job: Job) -> String {
+        let name = name(of: job)
+        switch job.waitsFor {
+        case .internet: return "“\(name)” is waiting for an internet connection"
+        case .signIn: return "“\(name)” is waiting for you to sign in to “\(model.channelName(of: job))”"
+        case nil: break
+        }
+        return switch (job.type, job.state) {
+        case (.save, .waiting): "“\(name)” is waiting to save"
+        case (.save, _): "Saving “\(name)”"
+        case (.upload, .waiting): "“\(name)” is waiting to upload"
+        case (.upload, .making): "Making “\(name)” for YouTube"
+        case (.upload, _): "Uploading “\(name)”"
+        }
+    }
+
     private func link(to job: Job, @ViewBuilder label: () -> some View) -> some View {
         Button { model.page = .video(job.video) } label: {
             label()
-                .lineLimit(2)
+                // What it waits for stands at the end of a longer sentence.
+                .lineLimit(job.waitsFor == nil ? 2 : 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
         }
@@ -40,55 +57,64 @@ struct LineInBar: View {
     }
 }
 
-/// The saves of a video in its editor: what waits, runs or has failed, and the files that were saved.
-struct Saves: View {
+/// The jobs of a video in its editor: what waits, runs or has failed, what its posts still miss on YouTube, and the files that
+/// were saved.
+struct VideoJobs: View {
     @Environment(AppModel.self) private var model
-    /// Why a save could not be tried again.
-    @Local private var notStarted: String?
-    let video: UUID
+    /// Why a save or an upload could not be tried again.
+    @Local private var notSaved: String?
+    @Local private var notPosted: String?
+    let video: Video
     let tallest: Double
 
     var body: some View {
-        let saves = model.line.jobs.filter { $0.video == video && $0.type == .save }
-        let files = model.library.video(video)?.saved ?? []
-        if !saves.isEmpty || !files.isEmpty {
+        let jobs = model.line.jobs.filter { $0.video == video.id }
+        let files = video.saved
+        let posts = video.posts.filter {
+            !$0.deleted && (!$0.undone.isEmpty || !model.followUps.waiting(for: $0.id).isEmpty)
+        }
+        if !jobs.isEmpty || !posts.isEmpty || !files.isEmpty {
             JobList(padding: 20, tallest: tallest) {
-                ForEach(saves) { save in
-                    if save.state == .failed { failed(save) } else { unfinished(save) }
+                ForEach(jobs) { job in
+                    if job.state == .failed { failed(job) } else { unfinished(job) }
                 }
+                ForEach(posts.reversed()) { MissingParts(video: video, post: $0) }
                 if !files.isEmpty { SavedFiles(files: files.reversed()) }
             }
-            .alert("Couldn’t add the video to the save queue", because: $notStarted)
+            .alert("Couldn’t add the video to the save queue", because: $notSaved)
+            .alert("Couldn’t add the video to the upload queue", because: $notPosted)
         }
     }
 
-    private func unfinished(_ save: Job) -> some View {
-        HStack(spacing: 12) {
+    private func unfinished(_ job: Job) -> some View {
+        let title = model.title(of: job)
+        return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(save.state == .waiting ? "Waiting to save" : "Saving")
-                if save.state != .waiting {
-                    ProgressView(value: save.progress).controlSize(.small).accessibilityLabel("Saving")
+                Text(title)
+                if job.state != .waiting {
+                    ProgressView(value: job.progress).controlSize(.small).accessibilityLabel(title)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(save.place?.lastPathComponent ?? "")
-            Button("Cancel") { cancel(save) }.controlSize(.small)
+            .help(job.place?.lastPathComponent ?? "")
+            Button("Cancel") { cancel(job) }
+                .controlSize(.small)
+                .help(job.type == .save ? "Cancel" : "Cancel upload")
         }
     }
 
-    private func failed(_ save: Job) -> some View {
+    private func failed(_ job: Job) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label("Couldn’t save the video", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text(save.reason ?? "")
+            Label(model.title(of: job), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(job.reason ?? "")
                 .foregroundStyle(.secondary)
                 .lineLimit(4)
                 .fixedSize(horizontal: false, vertical: true)
-                .help(save.reason ?? "")
+                .help(job.reason ?? "")
             HStack {
-                Button("Try again") {
-                    do { try model.line.retry(save.id) } catch { notStarted = error.localizedDescription }
-                }
-                Button("Dismiss") { cancel(save) }
+                Button("Try again") { retry(job) }
+                    .help(job.type == .save ? "Try again" : "Try again with the video and details as they are now.")
+                Button("Dismiss") { cancel(job) }
             }
             .controlSize(.small)
             .padding(.top, 2)
@@ -96,8 +122,40 @@ struct Saves: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func cancel(_ save: Job) {
-        Task { await model.line.cancel(save.id) }
+    private func retry(_ job: Job) {
+        do {
+            try model.line.retry(job.id)
+        } catch {
+            if job.type == .save { notSaved = error.localizedDescription } else { notPosted = error.localizedDescription }
+        }
+    }
+
+    private func cancel(_ job: Job) {
+        Task { await model.line.cancel(job.id) }
+    }
+}
+
+extension AppModel {
+    fileprivate func channelName(of job: Job) -> String {
+        job.channel.map { channels.name(of: .channel($0)) } ?? ""
+    }
+
+    /// How far a job is, beside its video.
+    func title(of job: Job) -> String {
+        switch job.waitsFor {
+        case .internet: return "Waiting for an internet connection"
+        case .signIn: return "Waiting for you to sign in to “\(channelName(of: job))”"
+        case nil: break
+        }
+        return switch (job.type, job.state) {
+        case (.save, .waiting): "Waiting to save"
+        case (.save, .failed): "Couldn’t save the video"
+        case (.save, _): "Saving"
+        case (.upload, .waiting): "Waiting to upload"
+        case (.upload, .making): "Making the video file"
+        case (.upload, .failed): "Upload failed"
+        case (.upload, _): "Uploading"
+        }
     }
 }
 

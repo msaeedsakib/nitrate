@@ -36,7 +36,7 @@ struct SidePanel: View {
     }
 
     var body: some View {
-        Form {
+        SwiftUI.Form {
             switch session.selection {
             case nil:
                 controls("Video", none: "There are no controls for the whole video. Select something in the preview or timeline to change it.")

@@ -107,9 +107,7 @@ extension AgentTools {
             }
             let taken = try takeIn(video.id, folder, contents, checked, model.library)
             var answer = "Taken in. The working folder is closed. \(nextChange)"
-            if try model.library.existing(video.id).kind == .short,
-                Times(taken.contents).length > longestShort + Frames.tolerance
-            {
+            if try model.library.existing(video.id).kind?.isTooLong(Times(taken.contents).length) == true {
                 answer += "\nThe video is a Short and longer than 3 minutes. YouTube will treat it as a normal video."
             }
             if taken.told.isEmpty { return .text(answer) }
@@ -117,9 +115,6 @@ extension AgentTools {
             return .text("\(answer)\nThis is not as it was handed over:\n\(differences)")
         }
     }
-
-    /// In seconds. YouTube still takes a video of exactly this length as a Short.
-    private static let longestShort = 180.0
 
     /// Makes the next version. When the agent started from something, its change is merged with what the user has now. Gives
     /// the contents of the version and what the agent has to know about the merge.

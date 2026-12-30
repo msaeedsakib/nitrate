@@ -109,6 +109,16 @@ extension StandIn {
             return .refusal(401, "authError", "Invalid Credentials")
         }
         switch (request.method, request.path) {
+        case ("POST", "/upload/youtube/v3/videos"): return startUpload(request, to: id ?? "", behavior)
+        case ("PUT", "/upload/youtube/v3/videos"): return takePart(request)
+        case ("DELETE", "/upload/youtube/v3/videos"): return endUpload(request)
+        case ("DELETE", "/youtube/v3/videos"): return deleteVideo(request, of: id)
+        case ("GET", "/youtube/v3/videos"): return video(request, of: id, behavior)
+        case ("PUT", "/youtube/v3/videos"): return change(request, of: id, behavior)
+        case ("POST", "/upload/youtube/v3/thumbnails/set"): return takeThumbnail(request, of: id, behavior)
+        case ("GET", "/youtube/v3/playlistItems"): return playlistEntries(request, of: id, behavior)
+        case ("POST", "/youtube/v3/playlistItems"): return addToPlaylist(request, of: id, behavior)
+        case ("DELETE", "/youtube/v3/playlistItems"): return removeFromPlaylist(request, of: id)
         case ("GET", "/youtube/v3/channels") where request.query["mine"] == "true":
             // An account without a channel gets an answer without `items`.
             guard let channel = behavior.channels.first(where: { $0.id == id }) else {
@@ -123,8 +133,36 @@ extension StandIn {
             return .json(200, [
                 "kind": "youtube#channelListResponse", "items": [["id": channel.id, "snippet": snippet] as [String: Any]],
             ])
+        case ("GET", "/youtube/v3/playlists") where request.query["mine"] == "true":
+            let size = min(request.query["maxResults"].flatMap { Int($0) } ?? 5, 50)
+            let start = request.query["pageToken"].flatMap { Int($0) } ?? 0
+            let numbers = (1...max(behavior.playlists, 1)).prefix(behavior.playlists).dropFirst(start).prefix(size)
+            let listed = numbers.map { (id: Self.playlistID($0, of: id), title: Self.playlist($0)) }
+                .filter { !behavior.lostPlaylists.contains($0.id) }
+            var answer: [String: Any] = [
+                "kind": "youtube#playlistListResponse",
+                "items": listed.map { ["id": $0.id, "snippet": ["title": $0.title]] as [String: Any] },
+            ]
+            if start + size < behavior.playlists { answer["nextPageToken"] = "\(start + size)" }
+            return .json(200, answer)
+        case ("GET", "/youtube/v3/videoCategories") where request.query["regionCode"]?.count == 2:
+            let categories = [
+                ("1", "Film & Animation", true), ("18", "Short Movies", false), ("22", "People & Blogs", true),
+                ("26", "Howto & Style", true), ("27", "Education", true), ("28", "Science & Technology", true),
+            ]
+            return .json(200, [
+                "kind": "youtube#videoCategoryListResponse",
+                "items": categories.map { ["id": $0, "snippet": ["title": $1, "assignable": $2]] as [String: Any] },
+            ])
         default: return .refusal(404, "notFound", "The stand-in does not know \(request.method) \(request.path).")
         }
+    }
+
+    static func playlistID(_ number: Int, of channel: String?) -> String { "PL\(channel ?? "")-\(number)" }
+
+    private static func playlist(_ number: Int) -> String {
+        let names = ["Kitchen Sounds", "Small Machines", "Rainy Day Repairs"]
+        return number <= names.count ? names[number - 1] : "Shelf \(number)"
     }
 
     func channelPicture(_ id: String, _ behavior: Behavior) -> Response {

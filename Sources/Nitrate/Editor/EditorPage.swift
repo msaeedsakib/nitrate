@@ -21,7 +21,8 @@ struct EditorPage: View {
                 ContentUnavailableView(
                     "Couldn’t open the video", systemImage: "exclamationmark.triangle", description: Text(problem))
             } else if let editor, let session = editor.session, let preview = editor.preview {
-                OpenVideo(editor: editor, session: session, preview: preview).opacity(editor.isReady ? 1 : 0)
+                OpenVideo(video: video, editor: editor, session: session, preview: preview)
+                    .opacity(editor.isReady ? 1 : 0)
             } else {
                 Color.clear
             }
@@ -39,6 +40,10 @@ struct EditorPage: View {
                     .help("Video details")
                 Button("Save as MP4…", systemImage: "square.and.arrow.down") { Task { await save() } }
                     .help("Save as MP4…")
+                if video.owner != .other {
+                    let title = video.status == .posted ? "YouTube details…" : "Post to YouTube…"
+                    Button(title, systemImage: "paperplane") { model.page = .form(video.id) }.help(title)
+                }
             }
         }
         .sheet(isPresented: $showsDetails) { VideoDetails(video: video) }
@@ -79,6 +84,7 @@ struct EditorPage: View {
 
 private struct OpenVideo: View {
     @FocusState private var hasKeys: Bool
+    let video: Video
     let editor: Editor
     let session: EditSession
     let preview: Preview
@@ -127,7 +133,7 @@ private struct OpenVideo: View {
                     Divider()
                     VStack(spacing: 0) {
                         SidePanel(session: session, preview: preview).frame(maxHeight: .infinity)
-                        Saves(video: editor.video, tallest: place.size.height * 0.28)
+                        VideoJobs(video: video, tallest: place.size.height * 0.28)
                     }
                     .frame(width: 260)
                     .contentShape(.rect)
@@ -167,7 +173,7 @@ private struct OpenVideo: View {
         GeometryReader { place in
             ZStack {
                 ZStack {
-                    ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
+                    ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { PreviewScreen(preview: $0) }
                     Failures(preview: preview)
                 }
                 .contentShape(.rect)
@@ -184,7 +190,8 @@ private struct OpenVideo: View {
     }
 }
 
-private struct Screen: NSViewRepresentable {
+/// The picture of a preview.
+struct PreviewScreen: NSViewRepresentable {
     let preview: Preview
 
     func makeNSView(context: Context) -> PreviewView { preview.view }

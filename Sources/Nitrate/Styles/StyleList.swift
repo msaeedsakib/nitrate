@@ -79,7 +79,7 @@ private struct StyleEditor: View {
     }
 
     var body: some View {
-        Form {
+        SwiftUI.Form {
             Section {
                 TextField("Name", text: $name, prompt: Text("Paper collage"))
                 shown(.noName, .taken)

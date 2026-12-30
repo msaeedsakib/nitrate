@@ -14,6 +14,10 @@ enum YouTubeProblem: LocalizedError {
     /// With YouTube's own reason, such as `quotaExceeded`, and its text.
     case refused(status: Int, reason: String, message: String)
 
+    static let videoGone = refused(
+        status: 404, reason: "videoNotFound",
+        message: "This video is no longer on YouTube. You can post it again with a new link.")
+
     /// A lost sign-in is told with the name of its channel, by those who know it.
     var errorDescription: String? {
         switch self {
@@ -21,6 +25,16 @@ enum YouTubeProblem: LocalizedError {
         case .offline: "Nitrate couldn’t reach Google. Check your internet connection and try again."
         case .refused(_, _, let message): message
         }
+    }
+
+    /// What was asked for is not there, or no longer.
+    var isGone: Bool {
+        if case .refused(let status, _, _) = self { status == 404 || status == 410 } else { false }
+    }
+
+    /// The same can work a little later.
+    var isGooglesFault: Bool {
+        if case .refused(let status, _, _) = self { status >= 500 } else { false }
     }
 }
 
@@ -46,6 +60,10 @@ final class YouTube: Sendable {
 
     // The shared session would write its requests to disk, and the tokens with them.
     private static let session = URLSession(configuration: .ephemeral)
+    /// There was no connection, or it broke.
+    private static let offline: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .timedOut,
+    ]
     let address: URL
     let signInPage: URL
     private let tokenAddress: URL
@@ -149,8 +167,54 @@ final class YouTube: Sendable {
             picture: (pictures["medium"] ?? pictures["high"] ?? pictures["default"])?.url)
     }
 
+    /// All playlists the channel has, in YouTube's order.
+    func playlists(of channel: String) async throws -> [Playlist] {
+        struct Page: Decodable {
+            struct Listed: Decodable {
+                struct Snippet: Decodable { let title: String }
+                let id: String
+                let snippet: Snippet
+            }
+            let items: [Listed]?
+            let nextPageToken: String?
+        }
+        var playlists: [Playlist] = []
+        var next: String?
+        repeat {
+            var query = [("part", "snippet"), ("mine", "true"), ("maxResults", "50")].map(URLQueryItem.init)
+            if let next { query.append(URLQueryItem(name: "pageToken", value: next)) }
+            let url = address.appending(path: "youtube/v3/playlists").appending(queryItems: query)
+            let page = try await Self.read(Page.self, in: send(URLRequest(url: url), for: channel))
+            playlists += (page.items ?? []).map { Playlist(id: $0.id, title: $0.snippet.title) }
+            next = page.nextPageToken
+        } while next?.isEmpty == false
+        return playlists
+    }
+
+    /// The categories a video can be given in a region, such as `US`.
+    func categories(region: String, for channel: String) async throws -> [Category] {
+        struct Answer: Decodable {
+            struct Listed: Decodable {
+                struct Snippet: Decodable {
+                    let title: String
+                    let assignable: Bool?
+                }
+                let id: String
+                let snippet: Snippet
+            }
+            let items: [Listed]?
+        }
+        let query = [("part", "snippet"), ("regionCode", region)].map(URLQueryItem.init)
+        let url = address.appending(path: "youtube/v3/videoCategories").appending(queryItems: query)
+        let answer = try await Self.read(Answer.self, in: send(URLRequest(url: url), for: channel))
+        return (answer.items ?? []).filter { $0.snippet.assignable == true }
+            .map { Category(id: $0.id, title: $0.snippet.title) }
+    }
+
     func picture(at address: URL) async throws -> Data {
-        let (data, response) = try await Self.perform(URLRequest(url: address))
+        // A new thumbnail has the address of the one before.
+        let request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData)
+        let (data, response) = try await Self.perform(request)
         return try Self.accepted(data, response)
     }
 
@@ -233,14 +297,15 @@ final class YouTube: Sendable {
         }
     }
 
-    private static func accepted(_ data: Data, _ response: HTTPURLResponse) throws -> Data {
+    static func accepted(_ data: Data, _ response: HTTPURLResponse) throws -> Data {
         if 200..<300 ~= response.statusCode { return data }
         let failure = Failure(data, response)
-        throw YouTubeProblem.refused(
-            status: response.statusCode, reason: failure.reason ?? "", message: failure.message ?? "")
+        // YouTube puts HTML into some of its texts, such as `<code>` around the name of a parameter.
+        let message = (failure.message ?? "").replacing(/<[^>]*>/, with: "")
+        throw YouTubeProblem.refused(status: response.statusCode, reason: failure.reason ?? "", message: message)
     }
 
-    private static func read<Answer: Decodable>(_ type: Answer.Type, in data: Data) throws -> Answer {
+    static func read<Answer: Decodable>(_ type: Answer.Type, in data: Data) throws -> Answer {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
@@ -256,7 +321,8 @@ final class YouTube: Sendable {
             return (data, response as! HTTPURLResponse)
         } catch {
             try Task.checkCancellation()
-            throw YouTubeProblem.offline
+            if let error = error as? URLError, offline.contains(error.code) { throw YouTubeProblem.offline }
+            throw error
         }
     }
 }

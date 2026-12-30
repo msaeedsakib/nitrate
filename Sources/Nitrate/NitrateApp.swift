@@ -50,7 +50,7 @@ private struct EditorCommands: View {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     let model = AppModel(places: .current)
     private lazy var window = AppWindow(
         name: "main", size: NSSize(width: 1160, height: 760), content: MainWindow(model: model))
@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.places.hidden { UNUserNotificationCenter.current().delegate = self }
+        window.delegate = self
         window.edits = { [model] in model.editor?.session }
         model.showSettings = { [weak self] in self?.showSettings() }
         model.comeToFront = { [weak self] in
@@ -70,8 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         window.makeKeyAndOrderFront(nil)
         model.line.added = Outside.askToNotify
         model.line.ended = { [model] job, outcome in Notices.post(job, outcome: outcome, model: model) }
-        model.line.resume()
-        model.media.resume()
+        model.resume()
         Task { await model.agentServer.start(AgentTools.all(model)) }
         Task { await model.models.load() }
         Task { await model.channels.readAgain() }
@@ -80,6 +80,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
         return true
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model.postedForm?.isChanged == true else { return true }
+        Task { if await model.mayLeave() { sender.close() } }
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.postedForm?.isChanged == true else { return .terminateNow }
+        Task { if await model.mayLeave() { sender.terminate(nil) } }
+        return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -93,8 +105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     ) async {
         guard let page = Outside.page(of: response.notification.request.content) else { return }
         await MainActor.run {
-            // The video can have been deleted since.
-            if case .video(let id) = page, model.library.video(id) == nil { show(.allVideos) } else { show(page) }
+            // The video can have been deleted since, or be for "Other", which has no form.
+            switch page {
+            case .video(let id) where model.library.video(id) == nil, .again(let id) where model.library.video(id) == nil:
+                show(.allVideos)
+            case .form(let id) where model.library.video(id)?.owner.channel == nil:
+                show(model.library.video(id) == nil ? .allVideos : .video(id))
+            default: show(page)
+            }
             NSApp.activate()
         }
     }

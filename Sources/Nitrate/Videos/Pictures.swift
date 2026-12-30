@@ -2,8 +2,8 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// What the list shows of a video that is made: a picture from its middle and its length in seconds. The pictures are kept
-/// as small files, and one that is missing is drawn when it is asked for.
+/// What the list shows of a video that is made: its thumbnail, or a picture from its middle, and its length in seconds. The
+/// pictures are kept as small files, and one that is missing is drawn when it is asked for.
 @MainActor @Observable
 final class Pictures {
     private struct Shown {
@@ -28,6 +28,7 @@ final class Pictures {
             try? FileManager.default.removeItem(at: file(of: id))
         }
         library.takenIn.append { [weak self] in self?.refresh($0) }
+        library.gotThumbnail.append { [weak self] in self?.refresh($0) }
     }
 
     func picture(of video: Video) -> NSImage? { look(at: video)?.picture }
@@ -81,16 +82,20 @@ final class Pictures {
     /// A video whose middle cannot be drawn keeps the picture it had.
     private func drawNext() async {
         let id = waiting.removeFirst()
-        guard let version = library.currentFolder(id), let contents = try? Contents.read(version) else { return }
-        let stage = Stage(contents: contents, folder: version)
-        defer { stage.close() }
-        let middle = Frames.count(Times(contents).length, fps: contents.fps) / 2
-        guard let picture = try? await stage.picture(at: Double(middle) / Double(contents.fps)),
-            let small = Self.small(picture), shown[id] != nil, !waiting.contains(id)
-        else { return }
+        var picture = await SmallPicture.load(library.video(id)?.thumbnail)
+        if picture == nil { picture = await middle(of: id) }
+        guard let small = picture.flatMap(Self.small), shown[id] != nil, !waiting.contains(id) else { return }
         shown[id]?.picture = NSImage(data: small)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? small.write(to: file(of: id), options: .atomic)
+    }
+
+    private func middle(of id: UUID) async -> CGImage? {
+        guard let version = library.currentFolder(id), let contents = try? Contents.read(version) else { return nil }
+        let stage = Stage(contents: contents, folder: version)
+        defer { stage.close() }
+        let middle = Frames.count(Times(contents).length, fps: contents.fps) / 2
+        return try? await stage.picture(at: Double(middle) / Double(contents.fps))
     }
 
     /// As large as a row of the list needs it.

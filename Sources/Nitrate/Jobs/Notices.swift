@@ -11,7 +11,17 @@ enum Notices {
             Outside.notify(title: "Saved “\(name)”", text: "Your MP4 file is ready.", opens: .video(job.video))
         case (.save, .failed(let reason)):
             Outside.notify(title: "Couldn’t save “\(name)”", text: reason, opens: .video(job.video))
-        case (_, .cancelled), (.upload, _): break
+        case (.upload, .done):
+            let date = job.form?.when.date.flatMap { $0 > .now ? $0 : nil }
+            Outside.notify(
+                title: "“\(name)” is on YouTube",
+                text: date.map { "Goes public on \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "",
+                opens: .video(job.video))
+        case (.upload, .failed(let reason)):
+            let isPosted = model.library.video(job.video)?.posts.isEmpty == false
+            Outside.notify(
+                title: "Couldn’t post “\(name)”", text: reason, opens: isPosted ? .again(job.video) : .form(job.video))
+        case (_, .cancelled): break
         }
     }
 }

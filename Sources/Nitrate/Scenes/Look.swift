@@ -67,7 +67,7 @@ enum Look {
     }
 
     /// The time of the frame that a video file shows at a moment.
-    private static func frame(at moment: Double, of contents: Contents, called name: String) throws -> Double {
+    static func frame(at moment: Double, of contents: Contents, called name: String) throws -> Double {
         let length = Times(contents).length
         let fps = Double(contents.fps)
         let last = Double(Frames.count(length, fps: contents.fps) - 1)

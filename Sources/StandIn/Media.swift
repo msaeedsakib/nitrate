@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// What the stand-in gives in place of what a model makes.
 extension StandIn {
     /// A picture of one colour with a hole in it, through which a transparent one shows nothing.
-    static func picture(ratio: String, transparent: Bool) throws -> Data {
+    public static func picture(ratio: String, transparent: Bool = false) throws -> Data {
         let sides = ratio.split(separator: ":").compactMap { Int($0) }
         let size = CGRect(x: 0, y: 0, width: 64 * sides[0], height: 64 * sides[1])
         let context = CGContext(

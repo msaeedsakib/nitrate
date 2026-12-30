@@ -13,13 +13,21 @@ final class JobLine {
     @ObservationIgnored var added: () -> Void = {}
     /// Called when a job is done, has failed or is taken off.
     @ObservationIgnored var ended: (Job, JobOutcome) -> Void = { _, _ in }
+    /// Called with an upload and YouTube's ID of its video, while the clone is still there.
+    @ObservationIgnored var posted: (Job, String) -> Void = { _, _ in }
+    /// Called with an upload that ends without a post, when YouTube has something of it.
+    @ObservationIgnored var abandoned: (Job) -> Void = { _ in }
 
     @ObservationIgnored private var waiting: [UUID: [CheckedContinuation<JobOutcome, Never>]] = [:]
     @ObservationIgnored private var current: (id: UUID, task: Task<Void, Never>)?
+    /// Whether an upload found no internet since the uploads were last tried.
+    @ObservationIgnored private var noInternet = false
     /// Keeps the Mac from going to sleep by itself.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
     @ObservationIgnored private let places: Places
     @ObservationIgnored let library: Library
+    @ObservationIgnored let channels: Channels
+    @ObservationIgnored private let online: Online
     @ObservationIgnored private let steps: [JobType: any JobStep]
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let clones: URL
@@ -28,13 +36,24 @@ final class JobLine {
         var jobs: [Job]
     }
 
-    init(places: Places, library: Library, steps: [JobType: any JobStep] = [.save: SaveStep()]) {
+    init(
+        places: Places, library: Library, channels: Channels, online: Online = Online(),
+        steps: [JobType: any JobStep] = [.save: SaveStep()]
+    ) {
         self.places = places
         self.library = library
+        self.channels = channels
+        self.online = online
         self.steps = steps
         file = places.support.appending(path: "jobs.json")
         clones = places.support.appending(path: "jobs", directoryHint: .isDirectory)
         jobs = (try? JSONFile.read(Stored.self, from: file))?.jobs ?? []
+        library.isUploading = { [weak self] id in self?.running(for: id).contains { $0.type == .upload } ?? false }
+        online.tryAgain.append { [weak self] in
+            self?.noInternet = false
+            self?.runNext()
+        }
+        channels.statusChanged.append { [weak self] in self?.runNext() }
     }
 
     // MARK: What is in the line
@@ -46,6 +65,20 @@ final class JobLine {
 
     func failed(_ type: JobType, for video: UUID) -> Job? {
         jobs.last { $0.video == video && $0.type == type && $0.state == .failed }
+    }
+
+    /// Everything that keeps a video from being posted with these values. A channel that needs sign-in does not, since the
+    /// upload waits for it.
+    func problems(of video: Video, with form: FormValues, now: Date = .now) -> [FormProblem] {
+        var problems: [FormProblem] = []
+        if video.current == nil { problems.append(.notMade) }
+        if let id = video.owner.channel {
+            if channels.channel(id).map({ $0.status == .removed }) ?? true { problems.append(.channelRemoved) }
+        } else {
+            problems.append(.noChannel)
+        }
+        if library.isUploading(video.id) { problems.append(.queued) }
+        return problems + form.problems(now: now)
     }
 
     /// The folder a job's clone is in, laid out like that of a video.
@@ -85,9 +118,31 @@ final class JobLine {
         return job
     }
 
-    /// Puts a failed job at the end of the line, with the video as it is now.
+    /// Posts the video as it is now to its channel. A failed upload of the same video is taken off.
+    @discardableResult
+    func upload(_ id: UUID, form: FormValues) throws -> Job {
+        guard let video = library.video(id) else { throw Library.Problem.noSuchVideo }
+        let problems = problems(of: video, with: form)
+        guard problems.isEmpty else { throw NotPostable(problems: problems) }
+        let upload = Job(
+            type: .upload, video: id, form: form, channel: video.owner.channel,
+            language: channels.identity(of: video.owner)?.language)
+        return try add(upload, replacing: [failed(.upload, for: id)].compactMap(\.self))
+    }
+
+    /// Takes off the failed upload of a video. The form stays.
+    func dropFailedUpload(of video: UUID) {
+        if let job = failed(.upload, for: video) { end(job.id, .cancelled) }
+    }
+
+    /// Puts a failed job at the end of the line, with the video and its form as they are now.
     func retry(_ id: UUID) throws {
         guard let job = jobs.first(where: { $0.id == id && $0.state == .failed }) else { return }
+        if job.type == .upload {
+            guard let video = library.video(job.video) else { throw Library.Problem.noSuchVideo }
+            try upload(video.id, form: video.formValues(on: video.owner.channel.flatMap(channels.channel)))
+            return
+        }
         var again = job
         (again.state, again.progress, again.reason, again.added) = (.waiting, 0, nil, .now)
         try add(again, replacing: [job])
@@ -105,10 +160,15 @@ final class JobLine {
         for job in jobs.reversed() where job.video == video { await cancel(job.id) }
     }
 
-    /// Goes on with the jobs that were not finished when the app ended. One that was being made starts anew. Those of a video
-    /// that went away meanwhile are taken off.
+    /// Takes off all uploads to a channel, the failed ones too.
+    func cancelUploads(to channel: String) async {
+        for job in jobs.reversed() where job.channel == channel { await cancel(job.id) }
+    }
+
+    /// Goes on with the jobs that were not finished when the app ended. A file that was being made is made anew, and an upload
+    /// goes on where it was. Those of a video that went away meanwhile are taken off.
     func resume() {
-        for job in jobs where job.state == .making && job.id != current?.id {
+        for job in jobs where [.making, .uploading].contains(job.state) && job.id != current?.id {
             if let place = job.place { VideoFile.removeTemporary(job.id, beside: place) }
             change(job.id) { ($0.state, $0.progress) = (.waiting, 0) }
         }
@@ -169,8 +229,14 @@ final class JobLine {
     /// A job that failed stays in the line with its reason, any other is taken off.
     private func end(_ id: UUID, _ outcome: JobOutcome) {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
+        if job.address != nil {
+            switch outcome {
+            case .done: break
+            case .failed, .cancelled: abandoned(job)
+            }
+        }
         if case .failed(let reason) = outcome {
-            change(id) { ($0.state, $0.reason) = (.failed, reason) }
+            change(id) { ($0.state, $0.reason, $0.address) = (.failed, reason, nil) }
         } else {
             jobs.removeAll { $0.id == id }
             try? write()
@@ -191,14 +257,26 @@ final class JobLine {
 
     // MARK: Running
 
+    /// Starts the first job in the line that waits for nothing but its turn.
     private func runNext() {
+        let freed = jobs.filter { $0.state == .waiting && $0.waitsFor != nil && hindrance(of: $0) == nil }.map(\.id)
+        for job in jobs where job.state == .waiting && job.waitsFor != hindrance(of: job) {
+            change(job.id) { $0.waitsFor = hindrance(of: job) }
+        }
+        if !freed.isEmpty {
+            // An upload that can go on goes before the others in the line.
+            let first = jobs.filter { freed.contains($0.id) }
+            jobs.removeAll { freed.contains($0.id) }
+            jobs.insert(contentsOf: first, at: jobs.firstIndex { $0.state == .waiting } ?? jobs.endIndex)
+            try? write()
+        }
         guard current == nil else { return }
-        guard let job = jobs.first(where: { $0.state == .waiting }), let step = steps[job.type] else {
+        guard let job = jobs.first(where: { $0.state == .waiting && $0.waitsFor == nil }), let step = steps[job.type] else {
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
             return activity = nil
         }
         if activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Making a video file")
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Saving or uploading a video")
         }
         change(job.id) { $0.state = .making }
         current = (job.id, Task {
@@ -206,23 +284,37 @@ final class JobLine {
                 try await step.run(job, line: self)
                 end(job.id, .done(jobs.first { $0.id == job.id } ?? job))
             } catch {
-                end(job.id, Task.isCancelled ? .cancelled : .failed(Self.reason(error)))
+                switch error {
+                case _ where Task.isCancelled: end(job.id, .cancelled)
+                case YouTubeProblem.signInLost: putBack(job.id)
+                case YouTubeProblem.offline:
+                    noInternet = true
+                    online.tryLater()
+                    putBack(job.id)
+                default: end(job.id, .failed(Self.reason(error)))
+                }
             }
             current = nil
             runNext()
         })
     }
 
-    private static func reason(_ error: any Error) -> String {
+    /// Lets the other jobs go first until an upload can go on. It keeps its file and what YouTube has of it.
+    private func putBack(_ id: UUID) {
+        change(id) { ($0.state, $0.progress) = (.waiting, 0) }
+    }
+
+    private func hindrance(of job: Job) -> WaitReason? {
+        guard let channel = job.channel else { return nil }
+        if channels.channel(channel)?.status != .connected { return .signIn }
+        return noInternet ? .internet : nil
+    }
+
+    static func reason(_ error: any Error) -> String {
         // What went wrong is only in the second part, such as "Disk Full" and "There is not enough available space …".
         if let error = error as? AVError, let more = (error as NSError).localizedFailureReason {
             return "\(error.localizedDescription). \(more)"
         }
-        guard let failure = error as? SceneFailure else { return error.localizedDescription }
-        return switch failure.scene {
-        case Stage.captionsPage: "Couldn’t show the captions. \(failure.message)"
-        case Stage.ownPage: "Couldn’t show the clips, pictures and text on top. \(failure.message)"
-        default: "The scene “\(failure.scene)” stopped working. \(failure.message)"
-        }
+        return error.localizedDescription
     }
 }

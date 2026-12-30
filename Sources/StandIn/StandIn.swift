@@ -6,8 +6,13 @@ import Synchronization
 ///
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
-/// account without a channel, `denies`, `token-life=<seconds>` and `renames=<channel ID>:<name>`; what is left out is as at
-/// the start. `revokes=<channel ID>` ends the sign-ins of a channel once. `GET /standin` lists what was sent.
+/// account without a channel, `denies`, `token-life=<seconds>`, `renames=<channel ID>:<name>`, `playlists=<count>` and
+/// `writes=<text>|<text>`, `refuses-uploads=<text>`, `cuts-upload-at=<bytes>`, `says-late=<seconds>`, `processing`,
+/// `refuses-thumbnails=<text>`, `loses-playlists=<ID>,<ID>` and `refuses-changes=<text>`; what is left out is as at the start.
+/// `revokes=<channel ID>` ends the sign-ins of a channel once, `forgets-uploads` the addresses of all uploads,
+/// `deletes=<video ID>` deletes a video, and `sets=<video ID>:<field>:<text>` changes a field of its `snippet`.
+/// `GET /standin` lists what was sent, `GET /standin?videos` the IDs of the videos it has, and `GET /standin?video=<ID>` gives
+/// the file of one.
 public final class StandIn: Sendable {
     public struct Behavior: Sendable {
         /// Keys that are not accepted.
@@ -39,6 +44,25 @@ public final class StandIn: Sendable {
         public var denies = false
         /// How many seconds a token lasts that YouTube takes.
         public var tokenLife = 3599
+        /// How many playlists every channel has.
+        public var playlists = 3
+        /// The texts that are written next, in this order. Tags have commas between them.
+        public var writes: [String] = []
+        /// Why YouTube takes no video.
+        public var refusesUploads: String?
+        /// So many bytes of a file arrive, or all when it is smaller. Then the connection breaks off without an answer, and
+        /// every one after it, until `breaksOff` is set back.
+        public var cutsUploadAt: Int?
+        /// How long after it has taken a part of a file it says so.
+        public var saysLate = Duration.zero
+        /// Whether YouTube is still processing every video.
+        public var isProcessing = false
+        /// Why YouTube takes no thumbnail.
+        public var refusesThumbnails: String?
+        /// Why YouTube changes no video.
+        public var refusesChanges: String?
+        /// The IDs of playlists that were deleted on YouTube.
+        public var lostPlaylists: Set<String> = []
 
         public init() {}
     }
@@ -66,6 +90,12 @@ public final class StandIn: Sendable {
         /// The words of the voice-over that was made last.
         var words: [[String: String]] = []
         var signIns = SignIns()
+        var uploads: [String: Upload] = [:]
+        var videos: [Video] = []
+        /// How many videos there were, with those that were deleted.
+        var made = 0
+        /// Oldest first.
+        var playlistEntries: [PlaylistEntry] = []
     }
 
     let state = Mutex(State())
@@ -95,23 +125,25 @@ public final class StandIn: Sendable {
     private func answer(_ request: Request) async -> Response {
         if request.path == "/standin" { return control(request) }
         let behavior = state.withLock { state in
+            var request = request
+            // The parts of a file would only fill the memory. They are in `videos`.
+            if request.method == "PUT", request.path.hasPrefix("/upload/") { request.body = Data() }
             state.requests.append(request)
             return state.behavior
         }
         try? await Task.sleep(for: behavior.delay)
-        if behavior.breaksOff {
-            return Response(status: 200, body: .parts(AsyncThrowingStream { parts in
-                parts.yield(Data("{".utf8))
-                parts.finish(throwing: CancellationError())
-            }))
-        }
+        if behavior.breaksOff { return .brokenOff }
         if let (status, reason) = behavior.failure { return .error(status, reason) }
         let name = request.path.split(separator: "/").last.map(String.init) ?? ""
         switch (request.method, request.path) {
         case ("GET", "/auth"): return signInPage(request, behavior)
         case ("POST", "/token"): return token(request, behavior)
         case ("GET", "/pictures/\(name)"): return channelPicture(name, behavior)
-        case (_, let path) where path.hasPrefix("/youtube/"): return youtube(request, behavior)
+        case ("GET", "/thumbnails/\(name)"): return thumbnail(name)
+        case (let method, let path) where path.hasPrefix("/youtube/") || path.hasPrefix("/upload/"):
+            let answer = youtube(request, behavior)
+            if method == "PUT" { try? await Task.sleep(for: behavior.saysLate) }
+            return answer
         default: break
         }
         guard let key = request.headers["x-goog-api-key"], !behavior.refuses.contains(key) else {
@@ -191,12 +223,32 @@ public final class StandIn: Sendable {
         let settings = body["generation_config"] as? [String: Any] ?? [:]
         if settings["transcription_config"] != nil, parts.first?["type"] as? String == "audio" { return listen() }
         if settings["speech_config"] != nil, let text = parts.last?["text"] as? String { return speak(text, behavior) }
-        guard let format = body["response_format"] as? [String: Any], let output = try? await output(body, format)
-        else { return .error(400, "Request contains an invalid argument.") }
+        guard let format = body["response_format"] as? [String: Any] else {
+            return .error(400, "Request contains an invalid argument.")
+        }
+        if format["type"] as? String == "text" { return write(format) }
+        guard let output = try? await output(body, format) else { return .error(400, "Request contains an invalid argument.") }
         let id = "v1_\(UUID().uuidString)"
         guard body["background"] as? Bool == true else { return .json(200, completed(id, output)) }
         state.withLock { $0.works[id] = Work(output: output) }
         return .json(200, ["id": id, "status": "in_progress", "object": "interaction"])
+    }
+
+    /// Fills in the form of the answer that was asked for, with texts and lists of texts.
+    private func write(_ format: [String: Any]) -> Response {
+        guard format["mime_type"] as? String == "application/json",
+            let fields = (format["schema"] as? [String: Any])?["properties"] as? [String: [String: Any]]
+        else { return .error(400, "Request contains an invalid argument.") }
+        let answer = fields.map { name, field -> (String, Any) in
+            let next = state.withLock { $0.behavior.writes.isEmpty ? nil : $0.behavior.writes.removeFirst() }
+            if field["type"] as? String == "array" {
+                return (name, (next ?? "made up,quite new").split(separator: ",").map(String.init))
+            }
+            return (name, next ?? "A made-up \(name)")
+        }
+        let json = try! JSONSerialization.data(withJSONObject: Dictionary(uniqueKeysWithValues: answer))
+        let text = String(decoding: json, as: UTF8.self)
+        return .json(200, completed("v1_\(UUID().uuidString)", ["type": "text", "text": text]))
     }
 
     private func output(_ body: [String: Any], _ format: [String: Any]) async throws -> Output? {
@@ -264,6 +316,11 @@ public final class StandIn: Sendable {
 
     private func control(_ request: Request) -> Response {
         if request.method == "GET" {
+            if request.query["videos"] != nil { return .json(200, videos.map(\.id)) }
+            if let id = request.query["video"] {
+                guard let video = videos.first(where: { $0.id == id }) else { return Response(status: 404) }
+                return Response(status: 200, headers: ["Content-Type": "video/mp4"], body: .whole(video.file))
+            }
             return .json(200, requests.map {
                 [
                     "method": $0.method, "path": $0.path, "query": $0.query, "headers": $0.headers,
@@ -291,6 +348,20 @@ public final class StandIn: Sendable {
         {
             behavior.channels[index].name = String(parts[1])
         }
+        if let count = request.query["playlists"].flatMap({ Int($0) }) { behavior.playlists = count }
+        if let texts = request.query["writes"] { behavior.writes = texts.split(separator: "|").map(String.init) }
+        behavior.refusesUploads = request.query["refuses-uploads"]
+        behavior.cutsUploadAt = request.query["cuts-upload-at"].flatMap { Int($0) }
+        behavior.saysLate = .seconds(request.query["says-late"].flatMap { Double($0) } ?? 0)
+        behavior.isProcessing = request.query["processing"] != nil
+        behavior.refusesThumbnails = request.query["refuses-thumbnails"]
+        if let lost = request.query["loses-playlists"] { behavior.lostPlaylists = Set(lost.split(separator: ",").map(String.init)) }
+        behavior.refusesChanges = request.query["refuses-changes"]
+        if request.query["forgets-uploads"] != nil { forgetUploads() }
+        if let video = request.query["deletes"] { delete(video) }
+        if let parts = request.query["sets"]?.split(separator: ":", maxSplits: 2).map(String.init), parts.count == 3 {
+            set(parts[1], in: "snippet", of: parts[0], to: parts[2])
+        }
         if let channel = request.query["revokes"] { revoke(channel) }
         self.behavior = behavior
         return Response(status: 200)
@@ -298,6 +369,14 @@ public final class StandIn: Sendable {
 }
 
 extension Response {
+    /// The connection breaks off in the middle of the answer.
+    static var brokenOff: Response {
+        Response(status: 200, body: .parts(AsyncThrowingStream { parts in
+            parts.yield(Data("{".utf8))
+            parts.finish(throwing: CancellationError())
+        }))
+    }
+
     static func json(_ status: Int, _ value: Any) -> Response {
         let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
         return Response(status: status, headers: ["Content-Type": "application/json"], body: .whole(data))

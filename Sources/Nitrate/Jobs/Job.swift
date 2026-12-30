@@ -8,6 +8,11 @@ enum JobState: String, Codable, Sendable {
     case waiting, making, uploading, failed, done
 }
 
+/// What an upload needs before it can start or go on, besides its turn.
+enum WaitReason: String, Codable, Sendable {
+    case internet, signIn
+}
+
 /// Something that is done with a video as it was when the user or an agent asked for it.
 struct Job: Hashable, Codable, Identifiable, Sendable {
     var id = UUID()
@@ -25,6 +30,19 @@ struct Job: Hashable, Codable, Identifiable, Sendable {
     /// The share of the present step that is done, from 0 to 1.
     var progress = 0.0
     var reason: String?
+    /// What an upload sends to YouTube with the video.
+    var form: FormValues?
+    /// The ID of the channel an upload goes to.
+    var channel: String?
+    /// The code of the language the channel's identity had, when there was one.
+    var language: String?
+    /// The address at YouTube that takes the file.
+    var address: URL?
+    /// The size of the file in bytes, once there is an address.
+    var size: Int64?
+    /// How many bytes of the file YouTube has.
+    var sent: Int64?
+    var waitsFor: WaitReason?
     var added = Date.now
 
     var isUnfinished: Bool { state != .failed && state != .done }

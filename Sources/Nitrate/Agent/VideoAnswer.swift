@@ -21,6 +21,10 @@ struct VideoAnswer: Encodable {
     let making: [String]
     let saved: [SavedAnswer]
     let jobs: [JobAnswer]
+    /// Only a channel video has one.
+    let form: FormAnswer?
+    /// Newest first.
+    let posts: [PostAnswer]
     /// The current version, when it is asked for.
     let contents: Contents?
 
@@ -47,7 +51,88 @@ struct VideoAnswer: Encodable {
         making = model.media.jobs.filter { $0.video == video.id }.map(\.name)
         saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
         jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
+        form = video.owner == .other ? nil : FormAnswer(video, model)
+        posts = video.posts.reversed().map(PostAnswer.init)
         self.contents = contents
+    }
+}
+
+/// The settings a video has for YouTube, also those nobody has set.
+struct FormAnswer: Encodable {
+    let title: String
+    let description: String
+    let tags: [String]
+    let visibility: Visibility
+    /// `now`, or a date and time.
+    let when: String
+    /// Without one YouTube picks a picture.
+    let thumbnail: String?
+    let playlists: [Playlist]
+    /// YouTube's ID, or empty when it is left to YouTube.
+    let category: String
+    let madeForKids: Bool
+    let tellSubscribers: Bool
+    let altered: Bool
+    let paidPromotion: Bool
+    let embedding: Bool
+    let licence: Licence
+    /// What still keeps the video from being posted.
+    let notYet: [String]?
+
+    @MainActor
+    init(_ video: Video, _ model: AppModel) {
+        let values = video.formValues(on: video.owner.channel.flatMap(model.channels.channel))
+        self.init(values, folder: video.folder, notYet: model.line.problems(of: video, with: values).map(\.forAgents))
+    }
+
+    init(_ values: FormValues, folder: URL, notYet: [String]? = nil) {
+        title = values.title
+        description = values.description
+        tags = values.tags
+        visibility = values.visibility
+        when = values.when.date?.forAgents ?? "now"
+        thumbnail = values.thumbnail.map { folder.appending(path: $0).path }
+        playlists = values.playlists
+        category = if case .id(let id) = values.category { id } else { "" }
+        madeForKids = values.madeForKids
+        tellSubscribers = values.tellSubscribers
+        altered = values.altered
+        paidPromotion = values.paidPromotion
+        embedding = values.embedding
+        licence = values.licence
+        self.notYet = notYet
+    }
+}
+
+/// One time the video was put on YouTube.
+struct PostAnswer: Encodable {
+    struct Missing: Encodable {
+        /// `thumbnail` or `playlist`.
+        let part: String
+        let playlist: Playlist?
+        let reason: String
+    }
+
+    let link: String
+    let posted: String
+    /// Only while it is still ahead.
+    let goesPublic: String?
+    /// Whether YouTube no longer has it.
+    let deleted: Bool
+    /// What did not get through. The user can try it again in the app.
+    let missing: [Missing]
+
+    init(_ post: Post) {
+        link = post.link.absoluteString
+        posted = post.posted.forAgents
+        goesPublic = post.goesPublic?.forAgents
+        deleted = post.deleted
+        missing = post.undone.map {
+            switch $0.part {
+            case .thumbnail: Missing(part: "thumbnail", playlist: nil, reason: $0.reason)
+            case .playlist(let playlist): Missing(part: "playlist", playlist: playlist, reason: $0.reason)
+            }
+        }
     }
 }
 
@@ -90,7 +175,12 @@ struct JobAnswer: Encodable {
         state = job.state
         progress = job.progress
         path = job.place?.path
-        reason = job.reason
+        reason =
+            switch job.waitsFor {
+            case .internet: "Waits for the internet, then goes on by itself."
+            case .signIn: "Waits until the user signs in to its channel again, then goes on by itself."
+            case nil: job.reason
+            }
     }
 }
 
