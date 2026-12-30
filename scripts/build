@@ -1,11 +1,12 @@
 #!/bin/zsh
-# Usage: scripts/build [debug|release] [version]
-# Puts build/Nitrate.app together and signs it with the certificate scripts/certificate made.
+# Usage: scripts/build [debug|release] [version] [folder]
+# Puts Nitrate.app together in build/ or in the folder given, and signs it with the certificate scripts/certificate made.
 set -eu
 cd "${0:a:h}/.."
 kind=${1:-debug}
 version=${2:-0.0.0}
-[[ $kind == debug || $kind == release ]] || { echo "Usage: scripts/build [debug|release] [version]" >&2; exit 1 }
+folder=${3:-build}
+[[ $kind == debug || $kind == release ]] || { echo "Usage: scripts/build [debug|release] [version] [folder]" >&2; exit 1 }
 
 certificate=$(security find-certificate -c "Nitrate Signing" -Z 2>/dev/null | sed -n 's/^SHA-1 hash: //p')
 [[ -n $certificate ]] || { echo "There is no certificate \"Nitrate Signing\" yet. Run scripts/certificate once." >&2; exit 1 }
@@ -22,7 +23,7 @@ if [[ $kind == debug ]]; then
   agent=true
 fi
 
-app=build/Nitrate.app
+app=$folder/Nitrate.app
 rm -rf $app
 mkdir -p $app/Contents/MacOS $app/Contents/Resources
 cp "$products/Nitrate" $app/Contents/MacOS/Nitrate
