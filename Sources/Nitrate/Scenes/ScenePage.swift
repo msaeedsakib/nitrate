@@ -18,6 +18,17 @@ struct SceneProblem: LocalizedError, Hashable {
     }
 }
 
+/// When a page shows in a video, in seconds from its start.
+struct Span: Hashable {
+    let start: Double
+    let end: Double
+    /// The time in the page itself at `start`.
+    let skip: Double
+    let fps: Int
+    /// How many frames the video has.
+    let frames: Int
+}
+
 /// The page of a scene or the captions page. The folder is that of a version. The view needs a window before `open`, and
 /// the page has to be closed when it is not needed any more.
 @MainActor
@@ -40,6 +51,12 @@ final class ScenePage: NSObject {
     private var broken: SceneProblem?
     private var crashed = false
     private var isLate = false
+    /// Whether a page can be told that a pixel is a point, also in a window of a Retina screen. Its pixels are then those of
+    /// the video, however large the view is shown. The method is not documented.
+    private static let isExact = WKWebView.instancesRespond(to: Selector(("_setOverrideDeviceScaleFactor:")))
+    /// What a view has once it is made. Copies share what WebKit knows of the Mac's fonts; to find that out anew for every
+    /// page keeps the app still for 50 ms, and the pages that play with it.
+    private static let common = WKWebView().configuration
     /// After a crash or a time limit nothing more can be asked of the page.
     var isOver: Bool { crashed || isLate }
 
@@ -50,14 +67,15 @@ final class ScenePage: NSObject {
         let files = SceneFiles(folder: folder)
         scripts.addUserScript(
             WKUserScript(source: Resources.sceneScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        let configuration = WKWebViewConfiguration()
+        let configuration = Self.common.copy() as! WKWebViewConfiguration
         configuration.userContentController = scripts
         configuration.setURLSchemeHandler(files, forURLScheme: "scene")
         configuration.websiteDataStore = .nonPersistent()
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         configuration.preferences.inactiveSchedulingPolicy = .none
-        view = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: configuration)
+        view = PageView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: configuration)
         view.setValue(false, forKey: "drawsBackground")
+        if Self.isExact { view.setValue(1, forKey: "overrideDeviceScaleFactor") }
         view.underPageBackgroundColor = .clear
         super.init()
         files.failed = { [weak self] in self?.note("\($0) could not be loaded.") }
@@ -121,6 +139,20 @@ final class ScenePage: NSObject {
         try await call("draw", t)
     }
 
+    /// Moves the page to a moment of the video, where it shows only within its span. With `since`, the time at which the
+    /// video was at that moment, it plays on by itself from there, until it is placed again.
+    func place(_ t: Double, in span: Span, since: Date?) async throws {
+        let span: [String: Any] = [
+            "start": span.start, "end": span.end, "skip": span.skip, "fps": span.fps, "frames": span.frames,
+        ]
+        try await call("place", t, span, since.map { $0.timeIntervalSince1970 * 1000 } ?? NSNull())
+    }
+
+    /// Throws what went wrong since the page plays.
+    func follow() async throws {
+        try await call("follow")
+    }
+
     /// How much of its pixels a scene draws in each direction, when it offers that.
     func quality(_ q: Double) async throws {
         try await call("quality", q)
@@ -158,7 +190,8 @@ final class ScenePage: NSObject {
     @discardableResult
     private func call(_ name: String, _ values: Any...) async throws -> Any? {
         if crashed { throw SceneProblem(Self.crash) }
-        let answer = try await within(drawLimit, or: "`\(name)` did not end within \(drawLimit.words).") { [view] in
+        let known = ["place", "follow"].contains(name) ? "draw" : name
+        let answer = try await within(drawLimit, or: "`\(known)` did not end within \(drawLimit.words).") { [view] in
             JavaScriptValue(
                 value: try await view.callAsyncJavaScript(
                     "return await __nitrate(name, ...values)", arguments: ["name": name, "values": values],
@@ -210,7 +243,8 @@ final class ScenePage: NSObject {
     private func picture(of part: CGRect, width: Int) async throws -> CGImage {
         let configuration = WKSnapshotConfiguration()
         configuration.rect = part
-        configuration.snapshotWidth = NSNumber(value: Double(width) / (view.window?.backingScaleFactor ?? 1))
+        let scale = Self.isExact ? 1 : view.window?.backingScaleFactor ?? 1
+        configuration.snapshotWidth = NSNumber(value: Double(width) / scale)
         if crashed { throw SceneProblem(Self.crash) }
         return try await within(drawLimit, or: "There was no picture of the page within \(drawLimit.words).") { [view] in
             let picture = try await view.takeSnapshot(configuration: configuration)
@@ -273,6 +307,15 @@ extension ScenePage: WKScriptMessageHandler, WKNavigationDelegate {
         note(message)
         broken = broken ?? SceneProblem(message)
     }
+}
+
+/// Keeps the mouse, the keys and dropped files away from the page, which would change what it shows.
+private final class PageView: WKWebView {
+    override var acceptsFirstResponder: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func addTrackingArea(_ area: NSTrackingArea) {}
+    override func removeTrackingArea(_ area: NSTrackingArea) {}
+    override func registerForDraggedTypes(_ types: [NSPasteboard.PasteboardType]) {}
 }
 
 /// What JavaScript gives back. It stays on the main thread.

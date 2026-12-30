@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import WebKit
 
 /// A debug build out of sight: its windows stay far outside the screens and see-through, and it takes commands on its
 /// standard input, one a line, and answers each with a line. Lines that begin with "outside" say what would have left the
@@ -175,7 +176,14 @@ enum Hidden {
             case "key":
                 guard let problem = key(window, rest) else { break }
                 return problem
-            case "picture": return picture(of: window, to: rest)
+            case "picture": return await pictureWithPages(of: window, to: rest)
+            case "pages":
+                var answers: [String] = []
+                for page in pages(in: window) {
+                    let answer = try? await page.callAsyncJavaScript(rest, contentWorld: .page)
+                    answers.append("\(page.url?.path ?? "") \(answer.map { "\($0)" } ?? "error")")
+                }
+                return json(answers)
             case "close": (window.sheetParent ?? window).performClose(nil)
             default: return "error: unknown command"
             }
@@ -262,6 +270,26 @@ enum Hidden {
     }
 
     // MARK: What is in the window
+
+    private static func pages(in window: NSWindow) -> [WKWebView] {
+        window.contentView.map(views)?.compactMap { $0 as? WKWebView } ?? []
+    }
+
+    /// `cacheDisplay` leaves out what the processes of the pages draw, so pictures of them lie over them meanwhile.
+    private static func pictureWithPages(of window: NSWindow, to path: String) async -> String {
+        var covers: [NSView] = []
+        func height(_ page: WKWebView) -> CGFloat { page.layer?.zPosition ?? 0 }
+        for page in pages(in: window).sorted(by: { height($0) < height($1) }) {
+            guard let picture = try? await page.takeSnapshot(configuration: nil) else { continue }
+            let cover = NSImageView(image: picture)
+            cover.imageScaling = .scaleAxesIndependently
+            cover.frame = page.frame
+            page.superview?.addSubview(cover)
+            covers.append(cover)
+        }
+        defer { covers.forEach { $0.removeFromSuperview() } }
+        return picture(of: window, to: path)
+    }
 
     private static func picture(of window: NSWindow, to path: String) -> String {
         guard let view = window.contentView?.superview, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds),

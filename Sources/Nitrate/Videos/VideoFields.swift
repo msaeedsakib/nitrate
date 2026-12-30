@@ -19,11 +19,7 @@ struct VideoFields: View {
                 UncreatedVideo()
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button("Back to videos", systemImage: "chevron.left") { model.page = .allVideos }
-            }
-        }
+        .toolbar { BackToVideos() }
     }
 }
 

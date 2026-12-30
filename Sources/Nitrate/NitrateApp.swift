@@ -22,8 +22,28 @@ struct NitrateApp: App {
                     Button("New video") { delegate.show(.newVideo(channel: nil)) }.keyboardShortcut("n")
                 }
                 CommandGroup(replacing: .help) {}
+                CommandGroup(before: .sidebar) { EditorCommands(editor: delegate.model.editor) }
                 SidebarCommands()
             }
+    }
+}
+
+/// What the View menu can do with the open video. SwiftUI learns that one was opened only when the menu opens, so the page
+/// takes the keys itself.
+private struct EditorCommands: View {
+    let editor: Editor?
+
+    var body: some View {
+        Group {
+            Button("Play or Pause") {
+                guard let preview = editor?.preview else { return }
+                preview.playing ? preview.pause() : preview.play()
+            }
+            Button("Zoom In") { editor?.zoomIn() }.keyboardShortcut("+")
+            Button("Zoom Out") { editor?.zoomOut() }.keyboardShortcut("-")
+        }
+        .disabled(editor == nil)
+        Divider()
     }
 }
 

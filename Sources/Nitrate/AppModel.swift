@@ -22,6 +22,7 @@ final class AppModel {
     let pictures: Pictures
     let agentServer: AgentServer
     var page = Page.allVideos
+    var editor: Editor?
     /// The user's files that could not be copied into a video, until its page is left.
     var notCopied: [UUID: [(file: URL, reason: String)]] = [:]
 

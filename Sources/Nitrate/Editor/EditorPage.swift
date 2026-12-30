@@ -1,0 +1,215 @@
+import SwiftUI
+
+/// A video that is made: its picture, its timeline, and at the side what can be changed.
+struct EditorPage: View {
+    @Environment(AppModel.self) private var model
+    let video: Video
+
+    private var editor: Editor? {
+        model.editor?.video == video.id ? model.editor : nil
+    }
+
+    var body: some View {
+        Group {
+            if let problem = editor?.problem {
+                ContentUnavailableView(
+                    "Couldn’t open the video", systemImage: "exclamationmark.triangle", description: Text(problem))
+            } else if let editor, let preview = editor.preview {
+                OpenVideo(editor: editor, preview: preview).opacity(editor.isReady ? 1 : 0)
+            } else {
+                Color.clear
+            }
+        }
+        .navigationTitle(video.name)
+        .toolbar { BackToVideos() }
+        .task(id: model.library.currentFolder(video.id)) {
+            guard let folder = model.library.currentFolder(video.id) else { return }
+            if editor == nil {
+                model.editor?.close()
+                model.editor = Editor(video: video.id)
+            }
+            await editor?.open(folder)
+        }
+        .onDisappear {
+            guard let editor else { return }
+            editor.close()
+            model.editor = nil
+        }
+    }
+}
+
+private struct OpenVideo: View {
+    @FocusState private var hasKeys: Bool
+    let editor: Editor
+    let preview: Preview
+
+    var body: some View {
+        GeometryReader { place in
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        picture
+                            .padding([.horizontal, .top], 16)
+                            .padding(.bottom, 4)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if let problem = preview.soundProblem {
+                            Label(
+                                "The preview will play without sound because Nitrate couldn’t read a sound file. \(problem)",
+                                systemImage: "speaker.slash.fill"
+                            )
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .padding(.horizontal, 16)
+                        }
+                        PlayBar(preview: preview)
+                    }
+                    .contentShape(.rect)
+                    .simultaneousGesture(takeKeys)
+                    // Not around the side panel, since a view gets the keys of the fields in it too.
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused($hasKeys)
+                    .onKeyPress(.space) {
+                        preview.playing ? preview.pause() : preview.play()
+                        return .handled
+                    }
+                    .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                        preview.step(press.key == .leftArrow ? -1 : 1)
+                        return .handled
+                    }
+                    Divider()
+                    SidePanel()
+                        .frame(width: 260)
+                        .frame(maxHeight: .infinity)
+                        .background { Color.clear.contentShape(.rect).gesture(takeKeys) }
+                }
+                Divider()
+                TimelineView(editor: editor, preview: editor.leaving ?? preview, tallest: place.size.height * 0.45)
+                    .simultaneousGesture(takeKeys)
+            }
+        }
+        .background {
+            Group {
+                // Plus is on the key of the equals sign on many keyboards.
+                Button("Zoom In") { editor.zoomIn() }.keyboardShortcut("=")
+                Button("Zoom In") { editor.zoomIn() }.keyboardShortcut("+")
+                Button("Zoom Out") { editor.zoomOut() }.keyboardShortcut("-")
+            }
+            .hidden()
+        }
+        .onAppear { hasKeys = true }
+    }
+
+    /// A click beside a field takes the keys back from it.
+    private var takeKeys: some Gesture {
+        TapGesture().onEnded { hasKeys = true }
+    }
+
+    private var picture: some View {
+        ZStack {
+            ForEach([preview, editor.leaving].compactMap(\.self), id: \.view) { Screen(preview: $0) }
+            Failures(preview: preview)
+        }
+        .aspectRatio(Double(preview.contents.width) / Double(preview.contents.height), contentMode: .fit)
+    }
+}
+
+private struct Screen: NSViewRepresentable {
+    let preview: Preview
+
+    func makeNSView(context: Context) -> PreviewView { preview.view }
+    func updateNSView(_ view: PreviewView, context: Context) {}
+}
+
+/// Says what is missing in the picture at this moment, in its place.
+private struct Failures: View {
+    let preview: Preview
+
+    var body: some View {
+        if !preview.failures.isEmpty {
+            Moment(preview: preview) { time in
+                let scene = preview.times.scenes(at: time).last { preview.failures[$0.id] != nil }
+                VStack(spacing: 8) {
+                    if let scene, let message = preview.failures[scene.id] {
+                        card("Couldn’t show “\(name(of: scene.id))”", message)
+                    }
+                    if let message = preview.failures[Stage.ownPage] {
+                        card("Couldn’t show the clips, pictures and text on top", message)
+                    }
+                    if let message = preview.failures[Stage.captionsPage] {
+                        card("Couldn’t show the captions", message)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: scene == nil ? .bottom : .center)
+            }
+        }
+    }
+
+    private func name(of scene: String) -> String {
+        preview.contents.scenes.first { $0.id == scene }?.name ?? ""
+    }
+
+    private func card(_ title: String, _ message: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+            Text(title).font(.headline)
+            Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(4).help(message)
+        }
+        .multilineTextAlignment(.center)
+        .padding(10)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+    }
+}
+
+/// Redraws what depends on the present moment, and only that, while the video plays.
+struct Moment<Content: View>: View {
+    let preview: Preview
+    @ViewBuilder let content: (Double) -> Content
+
+    var body: some View {
+        SwiftUI.TimelineView(.animation(minimumInterval: 1 / 30, paused: !preview.playing)) { _ in content(preview.time) }
+    }
+}
+
+private struct PlayBar: View {
+    @Bindable var preview: Preview
+
+    var body: some View {
+        HStack {
+            Moment(preview: preview) { time in
+                Text("\(time.onClock)\(Text(" / \(preview.times.length.onClock)").foregroundStyle(.secondary))")
+            }
+            .font(.callout.monospacedDigit())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(preview.playing ? "Pause" : "Play", systemImage: preview.playing ? "pause.fill" : "play.fill") {
+                preview.playing ? preview.pause() : preview.play()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .font(.title2)
+            .frame(width: 32, height: 32)
+            .help(preview.playing ? "Pause" : "Play")
+            Picker("Preview resolution", selection: $preview.resolution) {
+                Text("Full").tag(Resolution.full)
+                Text("Half").tag(Resolution.half)
+                Text("Quarter").tag(Resolution.quarter)
+            }
+            .labelsHidden()
+            .fixedSize()
+            .help("A lower resolution can help complex scenes play more smoothly. Videos are always saved at full quality.")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+    }
+}
+
+extension Double {
+    /// Minutes, seconds and hundredths, such as 1:05.20.
+    var onClock: String {
+        let hundredths = Int((self * 100 + 0.05).rounded(.down))
+        return "\(hundredths / 6000):" + String(format: "%05.2f", Double(hundredths % 6000) / 100)
+    }
+}

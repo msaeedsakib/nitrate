@@ -16,8 +16,8 @@ struct ShownCaption: Hashable, Sendable {
 }
 
 /// A clip, a picture or a text for the app's own page, with the times at which it shows there.
-struct ShownThing: Encodable, Sendable {
-    struct FontFile: Encodable {
+struct ShownThing: Hashable, Encodable, Sendable {
+    struct FontFile: Hashable, Encodable {
         var path: String
         var face: String
     }

@@ -134,6 +134,52 @@
     drawImage.call(this, image, ...where)
   }
 
+  // The preview. A page gets the moment of the video once and from then on follows the clock by itself, and so it also
+  // shows and hides itself at its own start and end.
+
+  const clock = Date.now
+  const tolerance = .0005
+  let stay = {}
+  let isHidden = false
+  const setHidden = hidden => {
+    if (hidden === isHidden) return
+    isHidden = hidden
+    const { style } = document.documentElement
+    hidden ? style.setProperty('clip-path', 'inset(50%)', 'important') : style.removeProperty('clip-path')
+  }
+  const drawIn = async ({ start, end, skip }, t, mine) => {
+    const shows = start <= t + tolerance && t + tolerance < end
+    if (!shows) return setHidden(true)
+    await calls.draw(Math.max(0, t - start) + skip)
+    if (stay === mine) setHidden(false)
+  }
+  // A frame lasts as many refreshes of the screen as the one before, until that is most of a frame away from the clock.
+  // Rounding alone would leave out and repeat frames whenever the refreshes come close to the borders between frames.
+  const playOn = (span, from, since, mine) => {
+    const { fps, frames, start, end, skip } = span
+    const begin = performance.now() - (clock() - since)
+    let shown = NaN, changed = 0
+    const step = async now => {
+      if (stay !== mine) return
+      const exact = (from + Math.max(0, now - begin) / 1000 + tolerance) * fps
+      const next = now - changed > 1000 / fps - 4 ? shown + 1 : shown
+      const frame = Math.min(Math.abs(exact - next - .5) < .75 ? next : Math.floor(exact), frames - 1)
+      if (frame !== shown) {
+        shown = frame
+        changed = now
+        // The page after this one may come a moment later, and nothing would show in between.
+        const isLeaving = frame / fps >= end - tolerance && frame / fps < end + 2.5 / fps
+        mine.drawing = isLeaving ? null : drawIn(span, frame / fps, mine)
+        try { await mine.drawing } catch (error) { return mine.trouble = { error } }
+      }
+      requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+    if (from >= start - tolerance) return
+    setHidden(true)
+    return calls.draw(skip)
+  }
+
   // Always `window.scene`, since a page can have a variable `scene` of its own.
   const calls = {
     async isReady() {
@@ -163,6 +209,18 @@
       }
       moveNewAnimations(t)
       for (const canvas of copies.keys()) copyCanvas(canvas)
+    },
+    // `since` is the time of the clock at which the page was at `t`, when it plays on from there.
+    async place(t, span, since) {
+      const { drawing } = stay
+      const mine = stay = {}
+      await Promise.allSettled([drawing])
+      await (since === null ? drawIn(span, t, mine) : playOn(span, t, since, mine))
+    },
+    // Fails with what went wrong since the page plays, and does not end when the page hangs.
+    async follow() {
+      await stay.drawing
+      if (stay.trouble) throw stay.trouble.error
     },
     control(x, y) {
       return document.elementFromPoint(x, y)?.closest('[data-control]')?.dataset.control ?? null

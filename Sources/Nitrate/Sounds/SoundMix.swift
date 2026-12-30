@@ -131,7 +131,7 @@ struct SoundMix {
 
 extension CMTime {
     /// Exact to one of the 48,000 samples of a second.
-    fileprivate init(_ seconds: Double) {
+    init(_ seconds: Double) {
         self.init(seconds: seconds, preferredTimescale: 48000)
     }
 }
