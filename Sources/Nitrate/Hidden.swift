@@ -175,7 +175,9 @@ enum Hidden {
                 return json(elements(of: window))
             case "click" where numbers.count == 2: await click(window, numbers)
             case "doubleclick" where numbers.count == 2: await click(window, numbers, times: 2)
-            case "drag" where numbers.count == 4: await drag(window, numbers)
+            // With "hold" at its end the mouse stays down until "release".
+            case "drag" where numbers.count == 4: await drag(window, numbers, holds: rest.hasSuffix("hold"))
+            case "release" where numbers.count == 2: await mouse(window, [(.leftMouseUp, numbers[0], numbers[1], 1)])
             case "type": rest.forEach { press(window, String($0), code: 0, []) }
             case "key":
                 guard let problem = key(window, rest) else { break }
@@ -188,6 +190,7 @@ enum Hidden {
                     answers.append("\(page.url?.path ?? "") \(answer.map { "\($0)" } ?? "error")")
                 }
                 return json(answers)
+            case "size" where numbers.count == 2: window.setContentSize(NSSize(width: numbers[0], height: numbers[1]))
             case "close": (window.sheetParent ?? window).performClose(nil)
             default: return "error: unknown command"
             }
@@ -207,6 +210,7 @@ enum Hidden {
 
     /// Sends the events from timers: a button or list that follows the mouse keeps the run loop to itself until the mouse
     /// is up, and only timers still come through then.
+    /// All of them go through the app: when only the window gets a press, macOS ends every drag two seconds after a click.
     private static func mouse(_ window: NSWindow, _ moves: [Move]) async {
         for (index, move) in moves.enumerated() {
             let timer = Timer(timeInterval: Double(index + 1) * 0.05, repeats: false) { _ in
@@ -215,8 +219,7 @@ enum Hidden {
                         with: move.type, location: NSPoint(x: move.x, y: window.frame.height - move.y), modifierFlags: [],
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                         eventNumber: 0, clickCount: move.count, pressure: move.type == .leftMouseUp ? 0 : 1)
-                    guard let event else { return }
-                    if move.type == .leftMouseDown { window.sendEvent(event) } else { NSApp.postEvent(event, atStart: false) }
+                    if let event { NSApp.postEvent(event, atStart: false) }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
@@ -230,12 +233,13 @@ enum Hidden {
         })
     }
 
-    private static func drag(_ window: NSWindow, _ way: [Double]) async {
+    private static func drag(_ window: NSWindow, _ way: [Double], holds: Bool) async {
         let steps = (1...12).map { step -> Move in
             let share = Double(step) / 12
             return (.leftMouseDragged, way[0] + (way[2] - way[0]) * share, way[1] + (way[3] - way[1]) * share, 1)
         }
-        await mouse(window, [(.leftMouseDown, way[0], way[1], 1)] + steps + [(.leftMouseUp, way[2], way[3], 1)])
+        let up = holds ? [] : [Move(.leftMouseUp, way[2], way[3], 1)]
+        await mouse(window, [(.leftMouseDown, way[0], way[1], 1)] + steps + up)
     }
 
     private static let keys: [String: (UInt16, String)] = [

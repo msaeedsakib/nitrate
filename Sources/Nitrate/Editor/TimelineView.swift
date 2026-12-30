@@ -1,7 +1,17 @@
 import SwiftUI
 
-/// Everything in a video by its time, in four rows. A click goes to its moment and selects what is there.
+/// Everything in a video by its time, in four rows. A click goes to its moment and selects what is there. A scene is dragged
+/// to another place, and pulled at its edges to cut it.
 struct TimelineView: View {
+    private struct Axis {
+        /// How many points a second takes.
+        let scale: Double
+        /// Where 0 is.
+        let zero: Double
+
+        func x(_ time: Double) -> Double { zero + time * scale }
+    }
+
     private static let titles = 84.0
     private static let ruler = 22.0
     private static let gap = 6.0
@@ -14,6 +24,11 @@ struct TimelineView: View {
     @Local private var visible = CGRect.zero
     /// The zoom when a pinch began, where the pointer is in that part, and the moment that is there.
     @Local private var pinched: (zoom: Double, place: Double, time: Double)?
+    @Local private var drag: TimelineDrag?
+    /// It also becomes false when macOS breaks a drag off.
+    @GestureState private var isDragging = false
+    /// Whether the pointer is at an edge that can be pulled.
+    @Local private var isAtEdge = false
     let editor: Editor
     let session: EditSession
     let preview: Preview
@@ -22,7 +37,7 @@ struct TimelineView: View {
     private var rows: [TimelineRow] { TimelineRow.all(of: preview) }
 
     /// How many points a second takes.
-    private var scale: Double { scale(editor.zoom) }
+    private var scale: Double { drag?.scale ?? scale(editor.zoom) }
 
     private func scale(_ zoom: Double) -> Double {
         max(1, visible.width - 2 * Self.edge) / max(0.001, preview.times.length) * zoom
@@ -30,7 +45,7 @@ struct TimelineView: View {
 
     var body: some View {
         let rows = rows
-        let height = Self.ruler + rows.map { $0.height + Self.gap }.reduce(0, +) + 8
+        let height = height(of: rows)
         ScrollView(.vertical) {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: Self.gap) {
@@ -44,10 +59,21 @@ struct TimelineView: View {
                 .padding(.leading, 16)
                 .frame(width: Self.titles, alignment: .leading)
                 ScrollView(.horizontal) {
-                    lines(rows)
-                        .frame(width: preview.times.length * scale + 2 * Self.edge, height: height, alignment: .topLeading)
+                    lines(rows, axis(rows))
+                        .frame(
+                            width: max(preview.times.length, drag?.length ?? 0) * scale + 2 * Self.edge, height: height,
+                            alignment: .topLeading
+                        )
                         .contentShape(.rect)
-                        .gesture(SpatialTapGesture().onEnded { click(at: $0.location, rows) })
+                        .gesture(dragging(rows).exclusively(before: SpatialTapGesture().onEnded { click(at: $0.location, rows) }))
+                        .onContinuousHover { hover in
+                            if case .active(let point) = hover, let grip = grip(at: point, rows) {
+                                isAtEdge = grip.part != .middle
+                            } else {
+                                isAtEdge = false
+                            }
+                        }
+                        .pointerStyle(isAtEdge ? .columnResize : nil)
                 }
                 .scrollPosition($position)
                 .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { visible = $1 }
@@ -55,24 +81,44 @@ struct TimelineView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(height, tallest))
+        .frame(height: min(drag?.height ?? height, tallest))
         .onChange(of: Double(preview.contents.fps) * Self.widestFrame / scale(1), initial: true) {
             editor.largestZoom = max(1, $1)
             editor.zoom(to: editor.zoom)
         }
-        .onChange(of: editor.zoom) { keepPlace(from: $0, to: $1) }
+        // Rounded, since after a drag it is the same but for the last digits.
+        .onChange(of: (scale * 1000).rounded() / 1000) { keepPlace(from: $0, to: $1) }
+        .onChange(of: isDragging) { if !isDragging { endDrag() } }
     }
 
-    private func lines(_ rows: [TimelineRow]) -> some View {
+    private func height(of rows: [TimelineRow]) -> Double {
+        Self.ruler + rows.map { $0.height + Self.gap }.reduce(0, +) + 8
+    }
+
+    /// While something is pulled at its start its end stays in place, so that the edge stays under the mouse.
+    private func axis(_ rows: [TimelineRow]) -> Axis {
+        guard let drag, drag.part == .start,
+            let now = rows.flatMap(\.things).first(where: { $0.selection == drag.thing.selection })
+        else { return Axis(scale: scale, zero: Self.edge) }
+        return Axis(scale: scale, zero: Self.edge + (drag.thing.end - now.end) * scale)
+    }
+
+    private func lines(_ rows: [TimelineRow], _ axis: Axis) -> some View {
         ZStack(alignment: .topLeading) {
-            Ruler(from: visible.minX, scale: scale, edge: Self.edge, length: preview.times.length, fps: preview.contents.fps)
+            Ruler(from: visible.minX, scale: axis.scale, zero: axis.zero, length: preview.times.length, fps: preview.contents.fps)
                 .frame(width: visible.width, height: Self.ruler)
                 .offset(x: visible.minX)
             VStack(spacing: Self.gap) {
                 ForEach(rows) { row in
                     ZStack(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 5).fill(.quaternary.opacity(0.4))
-                        ForEach(row.things) { thing in block(thing, row) }
+                        ForEach(row.things) { thing in
+                            let isMoving = drag?.part == .middle && drag?.thing.selection == thing.selection
+                            block(thing, row, axis).opacity(isMoving ? 0.35 : 1)
+                        }
+                        if let drag, let now = row.things.first(where: { $0.selection == drag.thing.selection }) {
+                            dragged(drag, now, row, axis)
+                        }
                     }
                     .frame(height: row.height)
                 }
@@ -80,7 +126,7 @@ struct TimelineView: View {
             .padding(.top, Self.ruler)
             Moment(preview: preview) { time in
                 Playhead()
-                    .offset(x: Self.edge + time * scale - Playhead.width / 2)
+                    .offset(x: axis.x(time) - Playhead.width / 2)
                     .onChange(of: time) { follow(time) }
             }
         }
@@ -88,9 +134,9 @@ struct TimelineView: View {
 
     /// Only what is in view is drawn, so that a name stays readable while the start of a long thing is not.
     @ViewBuilder
-    private func block(_ thing: TimelineRow.Thing, _ row: TimelineRow) -> some View {
-        let start = max(Self.edge + thing.start * scale, visible.minX - 20)
-        let end = min(Self.edge + thing.end * scale, visible.maxX + 20)
+    private func block(_ thing: TimelineRow.Thing, _ row: TimelineRow, _ axis: Axis, floats: Bool = false) -> some View {
+        let start = max(axis.x(thing.start), visible.minX - 20)
+        let end = min(axis.x(thing.end), visible.maxX + 20)
         if end > start {
             let isSelected = session.selection == thing.selection
             Text(thing.name)
@@ -101,6 +147,7 @@ struct TimelineView: View {
                 .opacity(end - start < 44 ? 0 : 1)
                 .frame(width: max(3, end - start - 1), height: row.lineHeight, alignment: .leading)
                 .background(row.color.opacity(isSelected ? 0.6 : 0.3), in: .rect(cornerRadius: 5))
+                .background(.background.opacity(floats ? 1 : 0), in: .rect(cornerRadius: 5))
                 .overlay {
                     if isSelected { RoundedRectangle(cornerRadius: 5).strokeBorder(row.color, lineWidth: 2) }
                 }
@@ -117,20 +164,114 @@ struct TimelineView: View {
         }
     }
 
+    /// What shows while a thing is dragged: where it will go, or what is cut off at the edge that is pulled.
+    @ViewBuilder
+    private func dragged(_ drag: TimelineDrag, _ now: TimelineRow.Thing, _ row: TimelineRow, _ axis: Axis) -> some View {
+        switch drag.part {
+        case .start: cutPart(from: now.start - now.cutStart, to: now.start, line: now.line, row, axis)
+        case .end: cutPart(from: now.end, to: now.end + now.cutEnd, line: now.line, row, axis)
+        case .middle:
+            block(drag.moved, row, axis, floats: true).shadow(radius: 4, y: 2)
+            if let place = newPlace(of: drag) {
+                Capsule().fill(.primary).frame(width: 3, height: row.height).offset(x: axis.x(place.time) - 2)
+            }
+        }
+    }
+
+    private func cutPart(from start: Double, to end: Double, line: Int, _ row: TimelineRow, _ axis: Axis) -> some View {
+        RoundedRectangle(cornerRadius: 5)
+            .fill(row.color.opacity(0.12))
+            .strokeBorder(row.color.opacity(0.7), style: StrokeStyle(dash: [4, 3]))
+            .frame(width: max(0, (end - start) * axis.scale - 1), height: row.lineHeight)
+            .offset(x: axis.x(start), y: row.top(of: line))
+    }
+
     private func click(at point: CGPoint, _ rows: [TimelineRow]) {
+        preview.jump(to: (point.x - Self.edge) / scale)
+        if let hit = hit(at: point, rows) { session.selection = hit.thing?.selection }
+    }
+
+    private func hit(at point: CGPoint, _ rows: [TimelineRow]) -> (row: TimelineRow, thing: TimelineRow.Thing?)? {
         let time = (point.x - Self.edge) / scale
-        preview.jump(to: time)
+        let slack = 3 / scale
         var top = Self.ruler
         for row in rows {
-            let line = Int((point.y - top) / (row.lineHeight + TimelineRow.gap))
             if point.y >= top, point.y < top + row.height {
-                let slack = 3 / scale
+                let line = Int((point.y - top) / (row.lineHeight + TimelineRow.gap))
                 let near = row.things.filter { $0.line == line && time > $0.start - slack && time < $0.end + slack }
-                session.selection = (near.first { time >= $0.start && time < $0.end } ?? near.first)?.selection
-                return
+                return (row, near.first { time >= $0.start && time < $0.end } ?? near.first)
             }
             top += row.height + Self.gap
         }
+        return nil
+    }
+
+    // MARK: Dragging
+
+    private func dragging(_ rows: [TimelineRow]) -> some Gesture {
+        DragGesture(minimumDistance: 3)
+            .updating($isDragging) { _, isDragging, _ in isDragging = true }
+            .onChanged { mouse in
+                if drag == nil { beginDrag(at: mouse.startLocation, rows) }
+                guard var drag else { return }
+                drag.distance = mouse.translation.width / drag.scale
+                self.drag = drag
+                pull(drag)
+            }
+    }
+
+    /// The thing at a point that can be dragged, and which part of it is there.
+    private func grip(at point: CGPoint, _ rows: [TimelineRow]) -> (thing: TimelineRow.Thing, part: TimelineDrag.Part)? {
+        guard let thing = hit(at: point, rows)?.thing, case .scene = thing.selection else { return nil }
+        let (start, end) = (Self.edge + thing.start * scale, Self.edge + thing.end * scale)
+        let reach = min(8, (end - start) / 4)
+        return (thing, point.x < start + reach ? .start : point.x > end - reach ? .end : .middle)
+    }
+
+    private func beginDrag(at point: CGPoint, _ rows: [TimelineRow]) {
+        guard let (thing, part) = grip(at: point, rows) else { return }
+        if preview.playing { preview.pause() }
+        session.selection = thing.selection
+        drag = TimelineDrag(
+            thing: thing, part: part, fps: preview.contents.fps, scale: scale, length: preview.times.length,
+            height: height(of: rows))
+    }
+
+    /// An edge moves at once. A scene goes to its new place when it is let go.
+    private func pull(_ drag: TimelineDrag) {
+        guard drag.part != .middle, case .scene(let id) = drag.thing.selection else { return }
+        try? session.change(group: "drag") { try $0.cutScene(id, start: drag.cuts.start, end: drag.cuts.end) }
+    }
+
+    private func endDrag() {
+        guard let drag else { return }
+        // Zoomed in, everything stays where it is, although the video can have another length now.
+        let isZoomed = editor.zoom > 1
+        withAnimation(isZoomed ? nil : .snappy(duration: 0.25)) {
+            if drag.part == .middle, case .scene(let id) = drag.thing.selection, let place = newPlace(of: drag) {
+                try? session.change { try $0.moveScene(id, to: place.index) }
+            }
+            if isZoomed {
+                editor.zoom(to: drag.scale / scale(1))
+                scroll(to: visible.minX + Self.edge - axis(rows).zero)
+            }
+            self.drag = nil
+        }
+        session.endGroup()
+    }
+
+    /// Where a scene goes when it is let go now, or nothing when it stays in its place.
+    private func newPlace(of drag: TimelineDrag) -> (index: Int, time: Double)? {
+        let scenes = preview.contents.scenes.map { Selection.scene($0.id) }
+        let otherScenes = scenes.filter { $0 != drag.thing.selection }
+        let others = rows[0].things.filter { $0.selection != drag.thing.selection }
+        let middle = (drag.start + drag.end) / 2
+        let next = others.firstIndex { ($0.start + $0.end) / 2 > middle } ?? others.count
+        let index = next < others.count ? otherScenes.firstIndex(of: others[next].selection) : otherScenes.count
+        guard let index, index != scenes.firstIndex(of: drag.thing.selection) else { return nil }
+        let before = next > 0 ? others[next - 1].end : 0
+        let after = next < others.count ? others[next].start : before
+        return (index, next > 0 ? (before + after) / 2 : after)
     }
 
     // MARK: Zooming and scrolling
@@ -139,7 +280,7 @@ struct TimelineView: View {
         MagnifyGesture()
             .onChanged { pinch in
                 let place = pinch.startLocation.x
-                let start = pinched ?? (editor.zoom, place, time(at: place, editor.zoom))
+                let start = pinched ?? (editor.zoom, place, time(at: place, scale))
                 pinched = start
                 editor.zoom(to: start.zoom * pinch.magnification)
             }
@@ -147,23 +288,29 @@ struct TimelineView: View {
     }
 
     /// The moment at a place in the part that is in view.
-    private func time(at place: Double, _ zoom: Double) -> Double {
-        (visible.minX + place - Self.edge) / scale(zoom)
+    private func time(at place: Double, _ scale: Double) -> Double {
+        (visible.minX + place - Self.edge) / scale
     }
 
     /// While pinching the moment under the pointer stays where it is, and otherwise the present one.
     private func keepPlace(from old: Double, to new: Double) {
-        let present = Self.edge + preview.time * scale(old) - visible.minX
+        let present = Self.edge + preview.time * old - visible.minX
         let isInView = (0...visible.width).contains(present)
         let place = pinched?.place ?? (isInView ? present : visible.width / 2)
         let time = pinched?.time ?? time(at: place, old)
-        position.scrollTo(x: max(0, Self.edge + time * scale(new) - place))
+        scroll(to: Self.edge + time * new - place)
+    }
+
+    /// Goes no further than the timeline.
+    private func scroll(to x: Double) {
+        position.scrollTo(x: max(0, min(x, preview.times.length * scale + 2 * Self.edge - visible.width)))
     }
 
     /// Turns the page when the present moment leaves the view.
     private func follow(_ time: Double) {
+        guard drag == nil else { return }
         let x = Self.edge + time * scale
-        if x < visible.minX || x > visible.maxX { position.scrollTo(x: max(0, x - Self.edge)) }
+        if x < visible.minX || x > visible.maxX { scroll(to: x - Self.edge) }
     }
 }
 
@@ -172,8 +319,11 @@ struct TimelineRow: Identifiable {
     struct Thing: Identifiable {
         let selection: Selection
         let name: String
-        let start: Double
-        let end: Double
+        var start: Double
+        var end: Double
+        /// How many seconds are cut off at its start and end, and can be pulled out again.
+        var cutStart = 0.0
+        var cutEnd = 0.0
         var line = 0
 
         var id: Selection { selection }
@@ -209,16 +359,21 @@ struct TimelineRow: Identifiable {
     @MainActor static func all(of preview: Preview) -> [TimelineRow] {
         let (contents, times) = (preview.contents, preview.times)
         func things<Item: Part>(
-            _ placed: [Placed], _ items: [Item], _ selection: (String) -> Selection, _ name: (Item) -> String
+            _ placed: [Placed], _ items: [Item], _ selection: (String) -> Selection, _ name: (Item) -> String,
+            cuts: (Item) -> (start: Double, end: Double) = { _ in (0, 0) }
         ) -> [Thing] {
             placed.compactMap { placed in
                 items.first { $0.id == placed.id }.map {
-                    Thing(selection: selection(placed.id), name: name($0), start: placed.start, end: placed.end)
+                    Thing(
+                        selection: selection(placed.id), name: name($0), start: placed.start, end: placed.end,
+                        cutStart: cuts($0).start, cutEnd: cuts($0).end)
                 }
             }
         }
         return [
-            TimelineRow("Scenes", .blue, lineHeight: 26, things(times.scenes, contents.scenes, Selection.scene, \.name)),
+            TimelineRow(
+                "Scenes", .blue, lineHeight: 26,
+                things(times.scenes, contents.scenes, Selection.scene, \.name, cuts: { ($0.cutStart, $0.cutEnd) })),
             TimelineRow("On top", .purple, lineHeight: 18, things(times.top, contents.top, Selection.top, \.name)),
             TimelineRow("Captions", .orange, lineHeight: 18, things(times.captions, contents.captions, Selection.caption, \.text)),
             TimelineRow(
@@ -239,7 +394,8 @@ extension Top {
 private struct Ruler: View {
     let from: Double
     let scale: Double
-    let edge: Double
+    /// Where 0 is.
+    let zero: Double
     let length: Double
     let fps: Int
 
@@ -252,19 +408,19 @@ private struct Ruler: View {
     var body: some View {
         Canvas { context, size in
             let step = step
-            let first = max(0, Int((from - edge) / scale / step) - 1)
-            let last = min(Int(length / step), Int((from + size.width) / scale / step) + 1)
+            let first = max(0, Int((from - zero) / scale / step) - 1)
+            let last = min(Int(length / step), Int((from - zero + size.width) / scale / step) + 1)
             guard first <= last else { return }
             for index in first...last {
                 for part in 0..<5 {
                     let time = (Double(index) + Double(part) / 5) * step
                     if time > length { break }
-                    let x = edge + time * scale - from
+                    let x = zero + time * scale - from
                     let tick = CGRect(x: x, y: size.height - (part == 0 ? 10 : 7), width: 1, height: part == 0 ? 7 : 4)
                     context.fill(Path(tick), with: .style(.tertiary))
                 }
                 let text = Text(label(Double(index) * step)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                context.draw(text, at: CGPoint(x: edge + Double(index) * step * scale - from + 7, y: 7), anchor: .leading)
+                context.draw(text, at: CGPoint(x: zero + Double(index) * step * scale - from + 7, y: 7), anchor: .leading)
             }
         }
         .accessibilityHidden(true)

@@ -121,7 +121,8 @@ final class Preview {
             failed[key] = nil
             failures[key] = nil
         }
-        if new.heard != old.heard { openSounds() }
+        // Not for every step of a drag.
+        if new.heard != old.heard { openSounds(after: .milliseconds(200)) }
         if time > end || times.length != Times(old).length { jump(to: min(time, end)) } else { update() }
     }
 
@@ -230,10 +231,11 @@ final class Preview {
         }
     }
 
-    private func openSounds() {
+    private func openSounds(after pause: Duration = .zero) {
         soundWork?.cancel()
         soundWork = Task { [contents] in
             do {
+                try await Task.sleep(for: pause)
                 let mix = try await SoundMix.make(contents, folder: folder)
                 try Task.checkCancellation()
                 player.take(mix)

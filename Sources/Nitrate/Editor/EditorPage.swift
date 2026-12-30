@@ -101,17 +101,21 @@ private struct OpenVideo: View {
                         preview.step(press.key == .leftArrow ? -1 : 1)
                         return .handled
                     }
+                    // What Backspace sends on a Mac. `.delete` is another character.
+                    .onKeyPress("\u{7F}") { removeSelection() ? .handled : .ignored }
                     Divider()
-                    SidePanel()
+                    SidePanel(session: session, times: preview.times)
                         .frame(width: 260)
                         .frame(maxHeight: .infinity)
-                        .background { Color.clear.contentShape(.rect).gesture(takeKeys) }
+                        .contentShape(.rect)
+                        .gesture(takeKeys)
                 }
                 Divider()
                 TimelineView(
                     editor: editor, session: session, preview: editor.leaving ?? preview, tallest: place.size.height * 0.45
                 )
-                .simultaneousGesture(takeKeys)
+                // Also after a drag, which is no tap.
+                .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { _ in hasKeys = true })
             }
         }
         .background {
@@ -129,6 +133,11 @@ private struct OpenVideo: View {
     /// A click beside a field takes the keys back from it.
     private var takeKeys: some Gesture {
         TapGesture().onEnded { hasKeys = true }
+    }
+
+    private func removeSelection() -> Bool {
+        guard case .scene(let id) = session.selection else { return false }
+        return (try? session.change { try $0.removeScene(id) }) != nil
     }
 
     private var picture: some View {
