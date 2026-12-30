@@ -7,6 +7,7 @@ final class Styles {
     private(set) var list: [Style] = Styles.first
 
     @ObservationIgnored private let library: Library
+    @ObservationIgnored private let channels: Channels
     @ObservationIgnored private let file: URL
     @ObservationIgnored private let pictures: URL
 
@@ -27,8 +28,9 @@ final class Styles {
         var styles: [Style]
     }
 
-    init(places: Places, library: Library) {
+    init(places: Places, library: Library, channels: Channels) {
         self.library = library
+        self.channels = channels
         file = places.support.appending(path: "styles.json")
         pictures = places.support.appending(path: "pictures", directoryHint: .isDirectory)
         if let stored = try? JSONFile.read(Stored.self, from: file) {
@@ -60,12 +62,16 @@ final class Styles {
         try save(list)
     }
 
-    /// Videos that have the style keep it as it is now.
+    /// Videos and identities that have the style keep it as it is now.
     func remove(_ id: UUID) throws {
         guard let style = list.first(where: { $0.id == id }) else { return }
-        for video in library.videos {
-            guard case .listed(id, _) = video.style else { continue }
+        for video in library.videos where video.style?.isListed(id) == true {
             try library.update(video.id) { $0.style = .listed(id, last: style) }
+        }
+        for channel in channels.list {
+            guard let styles = channel.identity?.styles, styles.contains(where: { $0.isListed(id) }) else { continue }
+            let kept = styles.map { $0.isListed(id) ? .listed(id, last: style) : $0 }
+            try channels.update(channel.id) { $0.identity?.styles = kept }
         }
         try save(list.filter { $0.id != id })
     }
@@ -101,7 +107,7 @@ final class Styles {
         list.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
     }
 
-    // MARK: The style of a video
+    // MARK: The style of a video or an identity
 
     /// The style as it is in the list, or as it last was when it is no longer there. Typed text is a name without a line.
     func resolve(_ choice: StyleChoice) -> Style {
@@ -119,6 +125,14 @@ final class Styles {
     func choice(for text: String) -> StyleChoice {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return named(text).map { .listed($0.id, last: $0) } ?? .typed(text)
+    }
+
+    /// The styles with the one this text names or describes, unless it is empty or among them.
+    func adding(_ text: String, to styles: [StyleChoice]) -> [StyleChoice] {
+        let choice = choice(for: text)
+        let name = resolve(choice).name
+        let isThere = styles.contains { resolve($0).name.caseInsensitiveCompare(name) == .orderedSame }
+        return name.isEmpty || isThere ? styles : styles + [choice]
     }
 
     private static let first = [

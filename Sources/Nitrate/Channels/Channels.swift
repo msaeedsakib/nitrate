@@ -133,6 +133,37 @@ final class Channels {
         channel.picture.isEmpty ? nil : pictures.appending(path: channel.picture)
     }
 
+    // MARK: Identities
+
+    /// Pictures given by their full path are copied into the app's data. No copy is ever deleted, since an agent may still
+    /// be looking at it.
+    func setIdentity(_ identity: Identity, for id: String) throws {
+        var identity = identity
+        identity.about = identity.about.trimmingCharacters(in: .whitespacesAndNewlines)
+        if identity.about.isEmpty { throw IdentityProblem.noAbout }
+        if identity.language.isBlank { throw IdentityProblem.noLanguage }
+        identity.pictures = try identity.pictures.map(kept)
+        try update(id) { $0.identity = identity }
+    }
+
+    /// Where a picture of an identity is: in the app's data, or where the user has it until the identity is saved.
+    func identityPicture(_ name: String) -> URL {
+        name.hasPrefix("/") ? URL(filePath: name) : pictures.appending(path: name)
+    }
+
+    private func kept(_ picture: String) throws -> String {
+        let file = identityPicture(picture)
+        if file.deletingLastPathComponent().standardizedFileURL.path == pictures.standardizedFileURL.path {
+            return file.lastPathComponent
+        }
+        let data = try Data(contentsOf: file)
+        guard SmallPicture.read(file) != nil else { throw Styles.Problem.notAPicture }
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        return try pictures.appending(path: file.lastPathComponent.asFileName).withFreeName {
+            try data.write(to: $0, options: .withoutOverwriting)
+        }.lastPathComponent
+    }
+
     private func save(_ channels: [Channel]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONFile.write(Stored(channels: channels), to: file)

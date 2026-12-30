@@ -26,7 +26,12 @@ final class AppModel {
     let media: MediaMaker
     let youtube: YouTube
     let channels: Channels
-    var page = Page.allVideos
+    var page = Page.allVideos {
+        didSet { if page != oldValue { identityIsOpen = false } }
+    }
+    /// Whether the channel's page shows the fields of its identity. It starts with them when the channel has just been
+    /// connected.
+    var identityIsOpen = false
     var editor: Editor?
     /// Why the last edits could not be written.
     var notSaved: String?
@@ -45,14 +50,14 @@ final class AppModel {
     init(places: Places) {
         self.places = places
         library = Library(places: places)
-        styles = Styles(places: places, library: library)
+        youtube = YouTube(places: places)
+        channels = Channels(places: places, youtube: youtube)
+        styles = Styles(places: places, library: library, channels: channels)
         pictures = Pictures(places: places, library: library)
         line = JobLine(places: places, library: library)
         agentServer = AgentServer(port: places.port)
         models = Models(places: places)
         media = MediaMaker(places: places, google: models.google, library: library)
-        youtube = YouTube(places: places)
-        channels = Channels(places: places, youtube: youtube)
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
         }
@@ -79,7 +84,10 @@ final class AppModel {
             } else if case .renewed = connected {
                 signedIn = "You’re signed in to “\(name)” again."
             }
-            if case .renewed = connected {} else { page = .channel(connected.id) }
+            if case .renewed = connected {} else {
+                page = .channel(connected.id)
+                identityIsOpen = channels.channel(connected.id)?.identity == nil
+            }
         } catch ConnectProblem.noClient {
             clientAsked += 1
             return showSettings()

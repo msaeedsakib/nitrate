@@ -88,7 +88,8 @@ private struct PageView: View {
             } else {
                 VideoFields(video: id)
             }
-        case .channel(let id): VideoList(owner: .channel(id)).navigationTitle(model.channels.channel(id)?.name ?? "")
+        case .channel(let id):
+            if let channel = model.channels.channel(id) { ChannelPage(channel: channel).id(id) }
         case .form: Color.clear.navigationTitle("")
         }
     }

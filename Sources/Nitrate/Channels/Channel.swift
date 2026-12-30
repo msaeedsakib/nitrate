@@ -15,6 +15,8 @@ struct Channel: Codable, Identifiable, Sendable {
     var picture: String
     var status = ChannelStatus.connected
     var connected = Date.now
+    /// Nothing until it is filled in.
+    var identity: Identity?
 }
 
 /// What a sign-in did, with the ID of the channel that was picked at Google.

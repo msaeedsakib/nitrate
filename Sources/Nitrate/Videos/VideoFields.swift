@@ -196,19 +196,8 @@ private struct Fields: View {
                 }
             }
             Section("Request") {
-                TextEditor(text: $request)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .frame(height: 120)
-                    .overlay(alignment: .topLeading) {
-                        if request.isEmpty {
-                            Text("Describe the video you’d like your agent to make.")
-                                .foregroundStyle(Color(.placeholderTextColor))
-                                .padding(.leading, 5)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .accessibilityLabel("Request")
+                LongText(
+                    label: "Request", hint: "Describe the video you’d like your agent to make.", text: $request, height: 120)
             }
             Section {
                 StylePicker(style: $style)

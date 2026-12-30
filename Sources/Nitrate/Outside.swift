@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 /// Everything that leaves the app: the browser, the clipboard, Finder, file windows, the Trash and notifications.
@@ -26,11 +27,13 @@ enum Outside {
         NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 
-    static func chooseFiles() async -> [URL] {
+    /// Files of these types, or of any.
+    static func chooseFiles(_ types: [UTType] = []) async -> [URL] {
         #if DEBUG
         if Hidden.isOn { return Hidden.answer("chooseFiles") }
         #endif
         let panel = NSOpenPanel()
+        panel.allowedContentTypes = types
         panel.allowsMultipleSelection = true
         return await answer(of: panel) == .OK ? panel.urls : []
     }

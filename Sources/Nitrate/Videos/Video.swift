@@ -31,10 +31,14 @@ struct Style: Hashable, Codable, Identifiable, Sendable {
     var picture: String?
 }
 
-/// The style of a video: one from the list, with how it last was, or typed text.
+/// A style of a video or an identity: one from the list, with how it last was, or typed text.
 enum StyleChoice: Hashable, Codable, Sendable {
     case listed(UUID, last: Style)
     case typed(String)
+
+    func isListed(_ id: UUID) -> Bool {
+        if case .listed(id, _) = self { true } else { false }
+    }
 }
 
 /// One version of a video, in `versions/<number>/`.
