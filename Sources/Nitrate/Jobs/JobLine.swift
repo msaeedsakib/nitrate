@@ -13,6 +13,8 @@ final class JobLine {
     @ObservationIgnored var added: () -> Void = {}
     /// Called when a job is done, has failed or is taken off.
     @ObservationIgnored var ended: (Job, JobOutcome) -> Void = { _, _ in }
+    /// Called with an upload and YouTube's ID of its video, while the clone is still there.
+    @ObservationIgnored var posted: (Job, String) -> Void = { _, _ in }
     /// Called with an upload that ends without a post, when YouTube has something of it.
     @ObservationIgnored var abandoned: (Job) -> Void = { _ in }
 

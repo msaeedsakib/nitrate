@@ -63,7 +63,8 @@ extension AgentTools {
                 jobs: those that wait or run, and a failed one. A job's `reason` says why it failed or what it waits for. A save \
                 that is among neither was cancelled. A channel video comes with the channel's identity; the user's request wins \
                 over it. It also has a form with its settings for YouTube, and `notYet` in it says what still keeps the video \
-                from being posted. The files and media are write-protected: save a changed file under a new name.
+                from being posted. `posts` has every link the video got on YouTube, and `missing` in it the thumbnail or a \
+                playlist that did not get through. The files and media are write-protected: save a changed file under a new name.
                 """,
             input: input(["video": video], required: ["video"])
         ) { arguments, _ in

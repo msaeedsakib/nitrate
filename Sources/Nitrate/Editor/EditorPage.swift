@@ -21,7 +21,8 @@ struct EditorPage: View {
                 ContentUnavailableView(
                     "Couldn’t open the video", systemImage: "exclamationmark.triangle", description: Text(problem))
             } else if let editor, let session = editor.session, let preview = editor.preview {
-                OpenVideo(editor: editor, session: session, preview: preview).opacity(editor.isReady ? 1 : 0)
+                OpenVideo(video: video, editor: editor, session: session, preview: preview)
+                    .opacity(editor.isReady ? 1 : 0)
             } else {
                 Color.clear
             }
@@ -83,6 +84,7 @@ struct EditorPage: View {
 
 private struct OpenVideo: View {
     @FocusState private var hasKeys: Bool
+    let video: Video
     let editor: Editor
     let session: EditSession
     let preview: Preview
@@ -131,7 +133,7 @@ private struct OpenVideo: View {
                     Divider()
                     VStack(spacing: 0) {
                         SidePanel(session: session, preview: preview).frame(maxHeight: .infinity)
-                        VideoJobs(video: editor.video, tallest: place.size.height * 0.28)
+                        VideoJobs(video: video, tallest: place.size.height * 0.28)
                     }
                     .frame(width: 260)
                     .contentShape(.rect)

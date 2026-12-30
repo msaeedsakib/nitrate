@@ -39,13 +39,13 @@ struct FormPage: View {
                         Text("Settings you haven’t changed follow this channel’s last upload.")
                     }
                 }
-                if let post = video.posts.last { PostLink(post: post) }
                 if let length = model.pictures.length(of: video), video.kind?.isTooLong(length) == true {
                     Label(
                         "This Short is longer than 3 minutes. You can still post it, but YouTube will treat it as a normal video.",
                         systemImage: "info.circle")
                 }
             }
+            if !video.posts.isEmpty { PostLinks(video: video) }
             FormFields(
                 video: video, values: values,
                 change: { change in
@@ -141,22 +141,6 @@ private struct UploadProgress: View {
                 .foregroundStyle(.secondary)
             }
             Button("Cancel upload") { Task { await model.line.cancel(upload.id) } }.controlSize(.large)
-        }
-    }
-}
-
-/// Where a post is on YouTube, when it was posted and when it goes public.
-private struct PostLink: View {
-    let post: Post
-
-    var body: some View {
-        LabeledContent {
-            Text(post.link.absoluteString).textSelection(.enabled)
-        } label: {
-            Text("Posted on \(post.posted.formatted(date: .abbreviated, time: .shortened))")
-            if let date = post.values.when.date, date > .now {
-                Text("Goes public on \(date.formatted(date: .abbreviated, time: .shortened))")
-            }
         }
     }
 }

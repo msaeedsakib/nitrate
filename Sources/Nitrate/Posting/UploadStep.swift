@@ -35,6 +35,7 @@ struct UploadStep: JobStep {
             $0.form = Form()
         }
         try? line.channels.update(channel) { $0.lastUpload = form }
+        line.posted(job, id)
     }
 
     /// Gives the ID of the video on YouTube.

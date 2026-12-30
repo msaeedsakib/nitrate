@@ -57,23 +57,26 @@ struct LineInBar: View {
     }
 }
 
-/// The jobs of a video in its editor: what waits, runs or has failed, and the files that were saved.
+/// The jobs of a video in its editor: what waits, runs or has failed, what its posts still miss on YouTube, and the files that
+/// were saved.
 struct VideoJobs: View {
     @Environment(AppModel.self) private var model
     /// Why a save or an upload could not be tried again.
     @Local private var notSaved: String?
     @Local private var notPosted: String?
-    let video: UUID
+    let video: Video
     let tallest: Double
 
     var body: some View {
-        let jobs = model.line.jobs.filter { $0.video == video }
-        let files = model.library.video(video)?.saved ?? []
-        if !jobs.isEmpty || !files.isEmpty {
+        let jobs = model.line.jobs.filter { $0.video == video.id }
+        let files = video.saved
+        let posts = video.posts.filter { !$0.undone.isEmpty || !model.followUps.waiting(for: $0.id).isEmpty }
+        if !jobs.isEmpty || !posts.isEmpty || !files.isEmpty {
             JobList(padding: 20, tallest: tallest) {
                 ForEach(jobs) { job in
                     if job.state == .failed { failed(job) } else { unfinished(job) }
                 }
+                ForEach(posts.reversed()) { MissingParts(video: video, post: $0) }
                 if !files.isEmpty { SavedFiles(files: files.reversed()) }
             }
             .alert("Couldn’t add the video to the save queue", because: $notSaved)

@@ -12,6 +12,15 @@ extension StandIn {
         public var fields: Data
         public let tellsSubscribers: Bool
         public let file: Data
+        /// The picture that was sent for it.
+        public var thumbnail: Data?
+    }
+
+    /// A video in a playlist. The same one can be in it more than once.
+    public struct PlaylistEntry: Sendable {
+        let id = UUID().uuidString
+        public let playlist: String
+        public let video: String
     }
 
     /// A file that is on its way.
@@ -27,6 +36,8 @@ extension StandIn {
 
     /// Oldest first.
     public var videos: [Video] { state.withLock { $0.videos } }
+
+    public var playlistEntries: [PlaylistEntry] { state.withLock { $0.playlistEntries } }
 
     /// No longer knows the addresses it gave for uploads.
     public func forgetUploads() {
@@ -100,5 +111,70 @@ extension StandIn {
             state.videos.remove(at: index)
             return Response(status: 204)
         }
+    }
+
+    // MARK: After an upload
+
+    /// How far YouTube is with a video. One it does not have is left out of the answer.
+    func video(_ request: Request, of channel: String?, _ behavior: Behavior) -> Response {
+        guard request.query["part"] == "processingDetails" else {
+            return .refusal(400, "unknownPart", "The stand-in does not know this part.")
+        }
+        let found = videos.filter { $0.id == request.query["id"] && $0.channel == channel }
+        let status = behavior.isProcessing ? "processing" : "succeeded"
+        return .json(200, [
+            "kind": "youtube#videoListResponse",
+            "items": found.map { ["id": $0.id, "processingDetails": ["processingStatus": status]] as [String: Any] },
+        ])
+    }
+
+    /// While a video is being processed its picture is taken and lost, as can happen with a Short.
+    func takeThumbnail(_ request: Request, of channel: String?, _ behavior: Behavior) -> Response {
+        if let reason = behavior.refusesThumbnails { return .refusal(403, "forbidden", reason) }
+        guard ["image/jpeg", "image/png"].contains(request.headers["content-type"]), !request.body.isEmpty else {
+            return .refusal(400, "invalidImage", "The provided image content is invalid.")
+        }
+        return state.withLock { state in
+            guard let index = state.videos.firstIndex(where: { $0.id == request.query["videoId"] && $0.channel == channel }) else {
+                return .refusal(404, "videoNotFound", "The video cannot be found.")
+            }
+            if !behavior.isProcessing { state.videos[index].thumbnail = request.body }
+            return .json(200, ["kind": "youtube#thumbnailSetResponse", "items": [[String: Any]()]])
+        }
+    }
+
+    func playlistEntries(_ request: Request, of channel: String?, _ behavior: Behavior) -> Response {
+        guard let playlist = request.query["playlistId"], has(playlist, channel, behavior) else { return .noPlaylist }
+        let found = playlistEntries.filter { $0.playlist == playlist && $0.video == request.query["videoId"] }
+        return .json(200, ["kind": "youtube#playlistItemListResponse", "items": found.map { ["id": $0.id] }])
+    }
+
+    func addToPlaylist(_ request: Request, of channel: String?, _ behavior: Behavior) -> Response {
+        guard request.query["part"] == "snippet",
+            let body = try? JSONSerialization.jsonObject(with: request.body) as? [String: [String: Any]],
+            let playlist = body["snippet"]?["playlistId"] as? String,
+            let resource = body["snippet"]?["resourceId"] as? [String: String], resource["kind"] == "youtube#video"
+        else { return .refusal(400, "badRequest", "Request contains an invalid argument.") }
+        guard has(playlist, channel, behavior) else { return .noPlaylist }
+        guard let video = videos.first(where: { $0.id == resource["videoId"] && $0.channel == channel }) else {
+            return .refusal(404, "videoNotFound", "Video not found.")
+        }
+        let entry = PlaylistEntry(playlist: playlist, video: video.id)
+        state.withLock { $0.playlistEntries.append(entry) }
+        return .json(200, ["kind": "youtube#playlistItem", "id": entry.id])
+    }
+
+    private func has(_ playlist: String, _ channel: String?, _ behavior: Behavior) -> Bool {
+        !behavior.lostPlaylists.contains(playlist)
+            && (0..<behavior.playlists).contains { Self.playlistID($0 + 1, of: channel) == playlist }
+    }
+}
+
+extension Response {
+    /// With HTML in its text, as YouTube has it.
+    fileprivate static var noPlaylist: Response {
+        .refusal(
+            404, "playlistNotFound",
+            "The playlist identified with the request's <code>playlistId</code> parameter cannot be found.")
     }
 }

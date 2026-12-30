@@ -7,8 +7,9 @@ import Synchronization
 /// The program `standin` is told how to behave with `POST /standin?refuse=<key>&fail=<status>&reason=<text>&break&slow=<seconds>`,
 /// `models=<name>,<name>`, `takes=<seconds>`, `gives-up=<text>`, `bare`, `page=<size>`, `picks=<channel ID>`, empty for an
 /// account without a channel, `denies`, `token-life=<seconds>`, `renames=<channel ID>:<name>`, `playlists=<count>` and
-/// `writes=<text>|<text>`, `refuses-uploads=<text>`, `cuts-upload-at=<bytes>` and `says-late=<seconds>`; what is left out is
-/// as at the start. `revokes=<channel ID>` ends the sign-ins of a channel once, and `forgets-uploads` the addresses of all uploads.
+/// `writes=<text>|<text>`, `refuses-uploads=<text>`, `cuts-upload-at=<bytes>`, `says-late=<seconds>`, `processing`,
+/// `refuses-thumbnails=<text>` and `loses-playlists=<ID>,<ID>`; what is left out is as at the start. `revokes=<channel ID>`
+/// ends the sign-ins of a channel once, and `forgets-uploads` the addresses of all uploads.
 /// `GET /standin` lists what was sent, `GET /standin?videos` the IDs of the videos it has, and `GET /standin?video=<ID>` gives
 /// the file of one.
 public final class StandIn: Sendable {
@@ -53,6 +54,12 @@ public final class StandIn: Sendable {
         public var cutsUploadAt: Int?
         /// How long after it has taken a part of a file it says so.
         public var saysLate = Duration.zero
+        /// Whether YouTube is still processing every video.
+        public var isProcessing = false
+        /// Why YouTube takes no thumbnail.
+        public var refusesThumbnails: String?
+        /// The IDs of playlists that were deleted on YouTube.
+        public var lostPlaylists: Set<String> = []
 
         public init() {}
     }
@@ -84,6 +91,8 @@ public final class StandIn: Sendable {
         var videos: [Video] = []
         /// How many videos there were, with those that were deleted.
         var made = 0
+        /// Oldest first.
+        var playlistEntries: [PlaylistEntry] = []
     }
 
     let state = Mutex(State())
@@ -340,6 +349,9 @@ public final class StandIn: Sendable {
         behavior.refusesUploads = request.query["refuses-uploads"]
         behavior.cutsUploadAt = request.query["cuts-upload-at"].flatMap { Int($0) }
         behavior.saysLate = .seconds(request.query["says-late"].flatMap { Double($0) } ?? 0)
+        behavior.isProcessing = request.query["processing"] != nil
+        behavior.refusesThumbnails = request.query["refuses-thumbnails"]
+        if let lost = request.query["loses-playlists"] { behavior.lostPlaylists = Set(lost.split(separator: ",").map(String.init)) }
         if request.query["forgets-uploads"] != nil { forgetUploads() }
         if let channel = request.query["revokes"] { revoke(channel) }
         self.behavior = behavior

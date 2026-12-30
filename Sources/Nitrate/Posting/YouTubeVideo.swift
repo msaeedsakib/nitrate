@@ -92,6 +92,56 @@ extension YouTube {
         } catch let problem as YouTubeProblem where problem.isGone {}
     }
 
+    /// Whether YouTube has finished processing a video, also when that failed.
+    func processed(_ video: String, channel: String) async throws -> Bool {
+        struct Answer: Decodable {
+            struct Video: Decodable {
+                struct Details: Decodable { let processingStatus: String? }
+                let processingDetails: Details?
+            }
+            let items: [Video]?
+        }
+        let query = [("part", "processingDetails"), ("id", video)].map(URLQueryItem.init)
+        let url = address.appending(path: "youtube/v3/videos").appending(queryItems: query)
+        guard let found = try await Self.read(Answer.self, in: send(URLRequest(url: url), for: channel)).items?.first else {
+            throw YouTubeProblem.refused(
+                status: 404, reason: "videoNotFound",
+                message: "This video is no longer on YouTube. You can post it again with a new link.")
+        }
+        return found.processingDetails?.processingStatus.map { $0 != "processing" } ?? false
+    }
+
+    func setThumbnail(_ data: Data, type: String, video: String, channel: String) async throws {
+        let query = [("uploadType", "media"), ("videoId", video)].map(URLQueryItem.init)
+        let url = address.appending(path: "upload/youtube/v3/thumbnails/set").appending(queryItems: query)
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        // 50 MB take long on a slow connection.
+        request.timeoutInterval = 600
+        request.setValue(type, forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        _ = try await send(request, for: channel)
+    }
+
+    /// Gives the ID of the video's entry in the playlist. One that is there already stays the only one, since the answer to an
+    /// earlier try can have been lost.
+    func addToPlaylist(_ playlist: String, video: String, channel: String) async throws -> String {
+        struct Entry: Decodable { let id: String }
+        struct Answer: Decodable { let items: [Entry]? }
+        let entries = address.appending(path: "youtube/v3/playlistItems")
+        let query = [("part", "id"), ("playlistId", playlist), ("videoId", video)].map(URLQueryItem.init)
+        let known = try await send(URLRequest(url: entries.appending(queryItems: query)), for: channel)
+        if let entry = try Self.read(Answer.self, in: known).items?.first { return entry.id }
+
+        var request = URLRequest(url: entries.appending(queryItems: [URLQueryItem(name: "part", value: "snippet")]))
+        request.httpMethod = "POST"
+        request.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        let resource = ["kind": "youtube#video", "videoId": video]
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: ["snippet": ["playlistId": playlist, "resourceId": resource] as [String: Any]])
+        return try await Self.read(Entry.self, in: send(request, for: channel)).id
+    }
+
     private func delete(_ url: URL, for channel: String) async throws {
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"

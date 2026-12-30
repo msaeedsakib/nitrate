@@ -56,7 +56,7 @@ final class AppModel {
         channels = Channels(places: places, youtube: youtube)
         styles = Styles(places: places, library: library, channels: channels)
         pictures = Pictures(places: places, library: library)
-        followUps = FollowUps(places: places, youtube: youtube, channels: channels, online: online)
+        followUps = FollowUps(places: places, youtube: youtube, library: library, channels: channels, online: online)
         line = JobLine(
             places: places, library: library, channels: channels, online: online,
             steps: [.save: SaveStep(), .upload: UploadStep(youtube: youtube)])
@@ -81,12 +81,19 @@ final class AppModel {
         line.beforeCloning = { [weak self] id in
             if self?.editor?.video == id { try self?.editor?.session?.write() }
         }
+        line.posted = { [unowned line, followUps] job, post in
+            guard let form = job.form, let channel = job.channel else { return }
+            let thumbnail = form.thumbnail.map { FollowUp.thumbnail(path: line.folder(of: job).appending(path: $0).path) }
+            let steps = [thumbnail].compactMap(\.self) + form.playlists.map(FollowUp.playlist)
+            followUps.add(steps, for: post, of: job.video, channel: channel)
+        }
         line.abandoned = { [followUps] job in
             guard let address = job.address, let size = job.size, let channel = job.channel else { return }
             followUps.add([.endUpload(address: address, size: size)], for: nil, of: job.video, channel: channel)
         }
         channels.removing.append { [line, followUps] id in
             await line.cancelUploads(to: id)
+            followUps.dropParts(for: id)
             await followUps.finish(of: id, within: .seconds(10))
         }
     }

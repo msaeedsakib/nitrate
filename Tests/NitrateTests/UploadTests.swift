@@ -454,6 +454,98 @@ final class UploadTests {
         #expect(google.videos.map(\.channel) == ["UCmadeup-tram"])
     }
 
+    // MARK: After an upload
+
+    private let playlists = [
+        Playlist(id: "PLUCmadeup-kettle-1", title: "Kitchen Sounds"),
+        Playlist(id: "PLUCmadeup-kettle-2", title: "Small Machines"),
+    ]
+
+    /// Puts a picture into the video's folder and gives a form with it and two playlists.
+    private func fullForm(for id: UUID) throws -> (form: FormValues, picture: Data) {
+        let picture = try StandIn.picture(ratio: "9:16")
+        try picture.write(to: #require(library.video(id)).folder.appending(path: "files/Kettle.jpg"))
+        return (FormValues(title: "Why kettles sing", thumbnail: "files/Kettle.jpg", playlists: playlists), picture)
+    }
+
+    private var thumbnailsSent: Int { google.requests.count { $0.path == "/upload/youtube/v3/thumbnails/set" } }
+
+    @Test func theThumbnailOfAShortWaitsUntilItIsProcessed() async throws {
+        let (id, other) = (try makeVideo(), try makeVideo())
+        let (form, picture) = try fullForm(for: id)
+        let model = AppModel(places: places)
+        model.followUps.processingPause = .milliseconds(20)
+        google.behavior.isProcessing = true
+        let first = try model.line.upload(id, form: form)
+        guard case .done = await model.line.outcome(of: first.id) else { throw Failed(outcome: .cancelled) }
+        try FileManager.default.removeItem(at: #require(model.library.video(id)?.thumbnail))
+
+        let next = try model.line.upload(other, form: FormValues(title: "Why lids rattle"))
+        guard case .done = await model.line.outcome(of: next.id) else { throw Failed(outcome: .cancelled) }
+        let post = try #require(model.library.video(id)?.posts.first)
+        try await wait { model.followUps.waiting(for: post.id) == [.thumbnail] }
+        #expect(thumbnailsSent == 0)
+
+        google.behavior.isProcessing = false
+        try await wait { model.followUps.waiting(for: post.id).isEmpty }
+        #expect(google.videos.first?.thumbnail == picture)
+        #expect(thumbnailsSent == 1)
+        #expect(model.library.video(id)?.posts.first?.undone == [])
+    }
+
+    @Test func followUpsThatWaitedForTheInternetAreDoneAfterANewStart() async throws {
+        let id = try makeVideo()
+        let (form, picture) = try fullForm(for: id)
+        var model = AppModel(places: places)
+        model.online.pause = .milliseconds(50)
+        // As if the internet went away right after the video had arrived.
+        let posted = model.line.posted
+        model.line.posted = { [google] in
+            google.behavior.breaksOff = true
+            posted($0, $1)
+        }
+        let job = try model.line.upload(id, form: form)
+        guard case .done = await model.line.outcome(of: job.id) else { throw Failed(outcome: .cancelled) }
+        let post = try #require(model.library.video(id)?.posts.first)
+        let before = google.requests.count
+        try await wait { google.requests.count >= before + 3 }
+        #expect(model.followUps.waiting(for: post.id) == [.thumbnail] + playlists.map(Undone.Part.playlist))
+
+        model.online.tryAgain = []
+        model = AppModel(places: places)
+        google.behavior.breaksOff = false
+        model.resume()
+        try await wait { model.followUps.waiting(for: post.id).isEmpty }
+        #expect(google.videos.map(\.thumbnail) == [picture])
+        #expect(thumbnailsSent == 1)
+        #expect(google.playlistEntries.map(\.playlist).sorted() == playlists.map(\.id))
+        #expect(google.playlistEntries.allSatisfy { $0.video == post.id })
+        #expect(model.library.video(id)?.posts.first?.undone == [])
+    }
+
+    @Test func aRefusedPlaylistIsMissingUntilItIsTriedAgain() async throws {
+        let id = try makeVideo()
+        let model = AppModel(places: places)
+        google.behavior.lostPlaylists = [playlists[1].id]
+        let job = try model.line.upload(id, form: fullForm(for: id).form)
+        guard case .done = await model.line.outcome(of: job.id) else { throw Failed(outcome: .cancelled) }
+        let post = try #require(model.library.video(id)?.posts.first?.id)
+        try await wait { model.followUps.waiting(for: post).isEmpty }
+
+        let missing = Undone.Part.playlist(playlists[1])
+        let reason = "The playlist identified with the request's playlistId parameter cannot be found."
+        let video = try #require(Library(places: places).video(id))
+        #expect(video.status == .posted)
+        #expect(video.posts.map(\.undone) == [[Undone(part: missing, reason: reason)]])
+        #expect(google.playlistEntries.map(\.playlist) == [playlists[0].id])
+
+        google.behavior.lostPlaylists = []
+        await model.followUps.retry(missing, of: post)
+        await model.followUps.retry(missing, of: post)
+        #expect(model.library.video(id)?.posts.map(\.undone) == [[]])
+        #expect(google.playlistEntries.map(\.playlist) == playlists.map(\.id))
+    }
+
     private struct Failed: Error {
         let outcome: JobOutcome
     }

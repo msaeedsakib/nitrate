@@ -23,6 +23,8 @@ struct VideoAnswer: Encodable {
     let jobs: [JobAnswer]
     /// Only a channel video has one.
     let form: FormAnswer?
+    /// Newest first.
+    let posts: [PostAnswer]
     /// The current version, when it is asked for.
     let contents: Contents?
 
@@ -50,6 +52,7 @@ struct VideoAnswer: Encodable {
         saved = video.saved.map { SavedAnswer(path: $0.place.path, date: $0.date.forAgents) }
         jobs = model.line.jobs.filter { $0.video == video.id }.map(JobAnswer.init)
         form = video.owner == .other ? nil : FormAnswer(video, model)
+        posts = video.posts.reversed().map(PostAnswer.init)
         self.contents = contents
     }
 }
@@ -94,6 +97,35 @@ struct FormAnswer: Encodable {
         embedding = values.embedding
         licence = values.licence
         notYet = model.line.problems(of: video, with: values).map { $0 == .notMade ? "The video is not made yet." : $0.text }
+    }
+}
+
+/// One time the video was put on YouTube.
+struct PostAnswer: Encodable {
+    struct Missing: Encodable {
+        /// `thumbnail` or `playlist`.
+        let part: String
+        let playlist: Playlist?
+        let reason: String
+    }
+
+    let link: String
+    let posted: String
+    /// Only while it is still ahead.
+    let goesPublic: String?
+    /// What did not get through. The user can try it again in the app.
+    let missing: [Missing]
+
+    init(_ post: Post) {
+        link = post.link.absoluteString
+        posted = post.posted.forAgents
+        goesPublic = post.goesPublic?.forAgents
+        missing = post.undone.map {
+            switch $0.part {
+            case .thumbnail: Missing(part: "thumbnail", playlist: nil, reason: $0.reason)
+            case .playlist(let playlist): Missing(part: "playlist", playlist: playlist, reason: $0.reason)
+            }
+        }
     }
 }
 

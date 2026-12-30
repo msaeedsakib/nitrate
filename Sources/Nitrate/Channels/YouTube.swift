@@ -294,8 +294,9 @@ final class YouTube: Sendable {
     static func accepted(_ data: Data, _ response: HTTPURLResponse) throws -> Data {
         if 200..<300 ~= response.statusCode { return data }
         let failure = Failure(data, response)
-        throw YouTubeProblem.refused(
-            status: response.statusCode, reason: failure.reason ?? "", message: failure.message ?? "")
+        // YouTube puts HTML into some of its texts, such as `<code>` around the name of a parameter.
+        let message = (failure.message ?? "").replacing(/<[^>]*>/, with: "")
+        throw YouTubeProblem.refused(status: response.statusCode, reason: failure.reason ?? "", message: message)
     }
 
     static func read<Answer: Decodable>(_ type: Answer.Type, in data: Data) throws -> Answer {
