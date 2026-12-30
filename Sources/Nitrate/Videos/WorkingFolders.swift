@@ -44,40 +44,13 @@ extension Library {
         return folder
     }
 
-    /// Makes the next version from a working folder that was checked, with these contents, and closes the folder. The version
-    /// is there as a whole or not at all.
+    /// Makes the next version from a working folder that was checked, with these contents, and closes the folder.
     func takeIn(_ id: UUID, folder: URL, contents: Contents) throws {
-        let video = try existing(id)
         let work = try work(at: folder, of: id)
-        let disk = FileManager.default
-        var number = (video.versions.map(\.number).max() ?? 0) + 1
-        while disk.fileExists(atPath: video.versionFolder(number).path) { number += 1 }
-        let version = video.versionFolder(number)
-        // Its links lead to the same place from here.
-        let unfinished = version.deletingLastPathComponent().appending(path: ".unfinished", directoryHint: .isDirectory)
-        try? disk.removeItem(at: unfinished)
-
-        var contents = contents
-        contents.giveIDs()
-        do {
-            try VersionFolder.copy(folder, to: unfinished)
-            try contents.write(to: unfinished)
-            try disk.moveItem(at: unfinished, to: version)
-            try update(id) {
-                for index in $0.versions.indices where $0.versions[index].number == $0.current {
-                    $0.versions[index].replaced = .now
-                }
-                $0.versions.append(VersionInfo(number: number))
-                $0.current = number
-                if $0.status == .notMade { $0.status = .ready }
-                for index in $0.work.indices where $0.work[index].number == work.number { $0.work[index].closed = true }
-            }
-        } catch {
-            try? disk.removeItem(at: unfinished)
-            try? disk.removeItem(at: version)
-            throw error
+        try addVersion(to: id, from: folder, contents) {
+            if $0.status == .notMade { $0.status = .ready }
+            for index in $0.work.indices where $0.work[index].number == work.number { $0.work[index].closed = true }
         }
-        takenIn.forEach { $0(id) }
     }
 
     /// What is known of a working folder. Any other folder is refused.
@@ -95,10 +68,6 @@ extension Library {
 }
 
 extension Video {
-    func versionFolder(_ number: Int) -> URL {
-        folder.appending(path: "versions/\(number)", directoryHint: .isDirectory)
-    }
-
     fileprivate func workingFolder(_ number: Int) -> URL {
         folder.appending(path: "work/\(number)", directoryHint: .isDirectory)
     }

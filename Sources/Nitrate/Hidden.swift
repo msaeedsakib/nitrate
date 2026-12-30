@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import WebKit
 
 /// A debug build out of sight: its windows stay far outside the screens and see-through, and it takes commands on its
 /// standard input, one a line, and answers each with a line. Lines that begin with "outside" say what would have left the
@@ -128,10 +129,12 @@ enum Hidden {
         NSApp.orderedWindows.filter { $0.isVisible && $0.canBecomeKey && $0.sheetParent == nil }
     }
 
-    /// The window that takes the commands: a dialog or sheet comes before the window it belongs to.
+    /// The window that takes the commands: a dialog, sheet or popover comes before the window it belongs to.
     fileprivate static var front: NSWindow? {
         var window = broughtToFront?.isVisible == true ? broughtToFront : windows.first
-        while let sheet = window?.attachedSheet { window = sheet }
+        while let above = window?.attachedSheet ?? window?.childWindows?.last(where: { $0.isVisible && $0.canBecomeKey }) {
+            window = above
+        }
         return window
     }
 
@@ -154,6 +157,13 @@ enum Hidden {
             }
             openMenu = nil
             menu.performActionForItem(at: item)
+        case "appearance":
+            NSApp.appearance = NSAppearance(named: rest == "dark" ? .darkAqua : .aqua)
+        // Picks a colour, red, green and blue from 0 to 255, in the colour window, which a click on a colour has to open first.
+        case "color" where numbers.count == 3:
+            guard NSColorPanel.sharedColorPanelExists, NSColorPanel.shared.isVisible else { return "error: no colour window" }
+            NSColorPanel.shared.color = NSColor(
+                srgbRed: numbers[0] / 255, green: numbers[1] / 255, blue: numbers[2] / 255, alpha: 1)
         case "reopen":
             _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
         case "quit":
@@ -170,12 +180,22 @@ enum Hidden {
                 return json(elements(of: window))
             case "click" where numbers.count == 2: await click(window, numbers)
             case "doubleclick" where numbers.count == 2: await click(window, numbers, times: 2)
-            case "drag" where numbers.count == 4: await drag(window, numbers)
+            // With "hold" at its end the mouse stays down until "release".
+            case "drag" where numbers.count == 4: await drag(window, numbers, holds: rest.hasSuffix("hold"))
+            case "release" where numbers.count == 2: await mouse(window, [(.leftMouseUp, numbers[0], numbers[1], 1)])
             case "type": rest.forEach { press(window, String($0), code: 0, []) }
             case "key":
                 guard let problem = key(window, rest) else { break }
                 return problem
-            case "picture": return picture(of: window, to: rest)
+            case "picture": return await pictureWithPages(of: window, to: rest)
+            case "pages":
+                var answers: [String] = []
+                for page in pages(in: window) {
+                    let answer = try? await page.callAsyncJavaScript(rest, contentWorld: .page)
+                    answers.append("\(page.url?.path ?? "") \(answer.map { "\($0)" } ?? "error")")
+                }
+                return json(answers)
+            case "size" where numbers.count == 2: window.setContentSize(NSSize(width: numbers[0], height: numbers[1]))
             case "close": (window.sheetParent ?? window).performClose(nil)
             default: return "error: unknown command"
             }
@@ -195,6 +215,7 @@ enum Hidden {
 
     /// Sends the events from timers: a button or list that follows the mouse keeps the run loop to itself until the mouse
     /// is up, and only timers still come through then.
+    /// All of them go through the app: when only the window gets a press, macOS ends every drag two seconds after a click.
     private static func mouse(_ window: NSWindow, _ moves: [Move]) async {
         for (index, move) in moves.enumerated() {
             let timer = Timer(timeInterval: Double(index + 1) * 0.05, repeats: false) { _ in
@@ -203,8 +224,7 @@ enum Hidden {
                         with: move.type, location: NSPoint(x: move.x, y: window.frame.height - move.y), modifierFlags: [],
                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                         eventNumber: 0, clickCount: move.count, pressure: move.type == .leftMouseUp ? 0 : 1)
-                    guard let event else { return }
-                    if move.type == .leftMouseDown { window.sendEvent(event) } else { NSApp.postEvent(event, atStart: false) }
+                    if let event { NSApp.postEvent(event, atStart: false) }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
@@ -218,18 +238,20 @@ enum Hidden {
         })
     }
 
-    private static func drag(_ window: NSWindow, _ way: [Double]) async {
+    private static func drag(_ window: NSWindow, _ way: [Double], holds: Bool) async {
         let steps = (1...12).map { step -> Move in
             let share = Double(step) / 12
             return (.leftMouseDragged, way[0] + (way[2] - way[0]) * share, way[1] + (way[3] - way[1]) * share, 1)
         }
-        await mouse(window, [(.leftMouseDown, way[0], way[1], 1)] + steps + [(.leftMouseUp, way[2], way[3], 1)])
+        let up = holds ? [] : [Move(.leftMouseUp, way[2], way[3], 1)]
+        await mouse(window, [(.leftMouseDown, way[0], way[1], 1)] + steps + up)
     }
 
     private static let keys: [String: (UInt16, String)] = [
         "return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7f}"), "escape": (53, "\u{1b}"),
         "left": (123, "\u{f702}"), "right": (124, "\u{f703}"), "down": (125, "\u{f701}"), "up": (126, "\u{f700}"),
         "forwarddelete": (117, "\u{f728}"), "home": (115, "\u{f729}"), "end": (119, "\u{f72b}"),
+        "z": (6, "z"),
     ]
 
     private static func key(_ window: NSWindow, _ words: String) -> String? {
@@ -245,12 +267,18 @@ enum Hidden {
 
     private static func press(_ window: NSWindow, _ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            guard
-                let event = NSEvent.keyEvent(
-                    with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
-            else { continue }
+            var event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+            if flags.contains(.command), code != 0,
+                let real = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type == .keyDown)
+            {
+                // The menu takes Shift-Command-Z for Command-Z when the event is not made as the keyboard makes it.
+                real.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+                event = NSEvent(cgEvent: real)
+            }
+            guard let event else { continue }
             if flags.contains(.command) {
                 if type == .keyDown, !window.performKeyEquivalent(with: event) {
                     NSApp.mainMenu?.performKeyEquivalent(with: event)
@@ -262,6 +290,26 @@ enum Hidden {
     }
 
     // MARK: What is in the window
+
+    private static func pages(in window: NSWindow) -> [WKWebView] {
+        window.contentView.map(views)?.compactMap { $0 as? WKWebView } ?? []
+    }
+
+    /// `cacheDisplay` leaves out what the processes of the pages draw, so pictures of them lie over them meanwhile.
+    private static func pictureWithPages(of window: NSWindow, to path: String) async -> String {
+        var covers: [NSView] = []
+        func height(_ page: WKWebView) -> CGFloat { page.layer?.zPosition ?? 0 }
+        for page in pages(in: window).sorted(by: { height($0) < height($1) }) {
+            guard let picture = try? await page.takeSnapshot(configuration: nil) else { continue }
+            let cover = NSImageView(image: picture)
+            cover.imageScaling = .scaleAxesIndependently
+            cover.frame = page.frame
+            page.superview?.addSubview(cover)
+            covers.append(cover)
+        }
+        defer { covers.forEach { $0.removeFromSuperview() } }
+        return picture(of: window, to: path)
+    }
 
     private static func picture(of window: NSWindow, to path: String) -> String {
         guard let view = window.contentView?.superview, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds),
@@ -427,6 +475,6 @@ extension NSApplication {
 
     @objc fileprivate func hidden_keyWindow() -> NSWindow? { Hidden.front }
 
-    @objc fileprivate func hidden_mainWindow() -> NSWindow? { Hidden.front.map { $0.sheetParent ?? $0 } }
+    @objc fileprivate func hidden_mainWindow() -> NSWindow? { Hidden.front.map { $0.sheetParent ?? $0.parent ?? $0 } }
 }
 #endif

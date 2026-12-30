@@ -12,10 +12,11 @@ final class Library {
     @ObservationIgnored var leaving: [(UUID) async -> Void] = []
     /// Called when a video is no longer there: deleted, moved out of the folder, or not readable any more.
     @ObservationIgnored var gone: [(UUID) -> Void] = []
-    /// Called before the user's contents are read to put an agent's change into them, so that an open editor writes its last
-    /// edits. Nothing else may change the contents from then until the version is taken in.
+    /// Called before the user's contents are read to put an agent's change into them, and before the user goes back to an older
+    /// version, so that an open editor writes its last edits. Nothing else may change the contents from then until the version
+    /// is taken in.
     @ObservationIgnored var beforeTakingIn: [(UUID) -> Void] = []
-    /// Called after a version was taken in.
+    /// Called after another version became the current one.
     @ObservationIgnored var takenIn: [(UUID) -> Void] = []
 
     @ObservationIgnored private let root: URL

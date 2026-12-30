@@ -104,7 +104,6 @@ extension AgentTools {
                 throw ToolProblem(message: "Not taken in. The video got another shape while the working folder was checked.")
             }
             let told = try takeIn(video.id, folder, contents, checked, model.library)
-            model.pictures.refresh(video.id)
             let answer = "Taken in. The working folder is closed. \(nextChange)"
             if told.isEmpty { return .text(answer) }
             let differences = told.map { "- \($0)" }.joined(separator: "\n")

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The bar at the left and the chosen page beside it.
 struct MainWindow: View {
-    let model: AppModel
+    @Bindable var model: AppModel
 
     var body: some View {
         NavigationSplitView {
@@ -12,6 +12,7 @@ struct MainWindow: View {
             PageView(page: model.page)
         }
         .frame(minWidth: 860, minHeight: 560)
+        .alert("Couldn’t save your changes", because: $model.notSaved)
         .environment(model)
     }
 }
@@ -34,7 +35,19 @@ private struct Bar: View {
     }
 }
 
+/// The step from a video back to the list.
+struct BackToVideos: ToolbarContent {
+    @Environment(AppModel.self) private var model
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button("Back to videos", systemImage: "chevron.left") { model.page = .allVideos }
+        }
+    }
+}
+
 private struct PageView: View {
+    @Environment(AppModel.self) private var model
     let page: Page
 
     var body: some View {
@@ -45,7 +58,12 @@ private struct PageView: View {
         case .styles: StyleList().navigationTitle("Styles")
         case .connectAgent: ConnectAgent().navigationTitle("Connect an agent")
         case .newVideo(let channel): VideoFields(video: nil, channel: channel)
-        case .video(let id): VideoFields(video: id)
+        case .video(let id):
+            if let video = model.library.video(id), video.current != nil {
+                EditorPage(video: video).id(id)
+            } else {
+                VideoFields(video: id)
+            }
         case .form, .channel: Color.clear.navigationTitle("")
         }
     }

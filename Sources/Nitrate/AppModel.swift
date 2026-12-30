@@ -22,6 +22,9 @@ final class AppModel {
     let pictures: Pictures
     let agentServer: AgentServer
     var page = Page.allVideos
+    var editor: Editor?
+    /// Why the last edits could not be written.
+    var notSaved: String?
     /// The user's files that could not be copied into a video, until its page is left.
     var notCopied: [UUID: [(file: URL, reason: String)]] = [:]
 
@@ -33,6 +36,12 @@ final class AppModel {
         agentServer = AgentServer(port: places.port)
         library.gone.append { [weak self] id in
             if self?.page == .video(id) || self?.page == .form(id) { self?.page = .allVideos }
+        }
+        library.beforeTakingIn.append { [weak self] id in
+            if self?.editor?.video == id { self?.editor?.session?.save() }
+        }
+        library.takenIn.append { [weak self] id in
+            if self?.editor?.video == id { self?.editor?.takeVersion() }
         }
     }
 }

@@ -9,6 +9,11 @@ enum Frames {
         (t * Double(fps)).rounded() / Double(fps)
     }
 
+    /// The time of the last frame that begins within a length.
+    static func last(_ length: Double, fps: Int) -> Double {
+        Double(max(0, count(length, fps: fps) - 1)) / Double(fps)
+    }
+
     /// How many frames begin within a length.
     static func count(_ length: Double, fps: Int) -> Int {
         Int(exactly: ((length - tolerance) * Double(fps)).rounded(.up)) ?? .max

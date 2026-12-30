@@ -27,19 +27,26 @@ final class Pictures {
             shown[id] = nil
             try? FileManager.default.removeItem(at: file(of: id))
         }
+        library.takenIn.append { [weak self] in self?.refresh($0) }
     }
 
     func picture(of video: Video) -> NSImage? { look(at: video)?.picture }
 
     func length(of video: Video) -> Double? { look(at: video)?.length }
 
-    /// Has to be called when the current version is another one or has changed. The old picture shows until the new one is
-    /// drawn, but its file goes at once, so that it does not come back when the app quits before that.
-    func refresh(_ id: UUID) {
+    /// Has to be called when the current version was edited. The old picture shows until a new one is drawn, but its file goes
+    /// at once, so that it does not come back when the app quits before that.
+    func edited(_ id: UUID) {
         try? FileManager.default.removeItem(at: file(of: id))
         guard let length = length(of: id) else { return shown[id] = nil }
         shown[id] = Shown(length: length, picture: shown[id]?.picture)
-        draw(id)
+    }
+
+    /// Draws the picture anew. It is called when another version became the current one, and has to be when an editor closes
+    /// that has changed the video.
+    func refresh(_ id: UUID) {
+        edited(id)
+        if shown[id] != nil { draw(id) }
     }
 
     private func look(at video: Video) -> Shown? {
