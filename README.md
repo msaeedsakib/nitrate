@@ -102,7 +102,7 @@ xcode-select --install
 git clone https://github.com/msaeedsakib/nitrate.git
 cd nitrate
 scripts/certificate
-scripts/build release 0.1.0
+scripts/build release 0.1.1
 ```
 
 Run `scripts/certificate` once. It makes your own signing certificate in the login Keychain. macOS will ask for your Mac’s password.
