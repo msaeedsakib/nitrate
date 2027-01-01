@@ -3,6 +3,7 @@ import WebKit
 /// Holds one view far outside the screens, where nobody sees it. A page without a window does not load footage.
 @MainActor
 final class OffscreenWindow {
+    fileprivate static let place = NSPoint(x: -30000, y: -30000)
     private let window: NSWindow
 
     struct OnScreen: LocalizedError {
@@ -11,17 +12,18 @@ final class OffscreenWindow {
 
     /// The view has the size of the video in points.
     init(_ view: WKWebView) throws {
-        let place = NSPoint(x: -30000, y: -30000)
         window = Window(
-            contentRect: NSRect(origin: place, size: view.frame.size), styleMask: .borderless, backing: .buffered,
+            contentRect: NSRect(origin: Self.place, size: view.frame.size), styleMask: .borderless, backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
         window.ignoresMouseEvents = true
         window.animationBehavior = .none
+        // Mission Control brings every other window onto the screen, wherever it is.
+        window.collectionBehavior = .stationary
         window.contentView = view
-        window.setFrameOrigin(place)
+        window.setFrameOrigin(Self.place)
         if NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) { throw OnScreen() }
         window.orderBack(nil)
     }
@@ -38,4 +40,9 @@ private final class Window: NSWindow {
     /// One pixel of the video is one point, with and without Retina. A `pageZoom` would do that too, but with it WebKit
     /// draws font sizes in `vw`, `vh` and `cqw` too small.
     override var backingScaleFactor: CGFloat { 1 }
+    /// macOS moves every window of the app onto the screen when its main window enters or leaves full screen and when the
+    /// screens change. Each such move is asked about here.
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect {
+        NSRect(origin: OffscreenWindow.place, size: frame.size)
+    }
 }

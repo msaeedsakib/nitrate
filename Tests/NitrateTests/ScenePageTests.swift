@@ -34,6 +34,17 @@ struct ScenePageTests {
         return shown
     }
 
+    /// As macOS does when the app's main window enters or leaves full screen.
+    @Test func itsWindowCannotBeMovedOntoTheScreen() throws {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1080, height: 1920))
+        let offscreen = try OffscreenWindow(view)
+        defer { offscreen.close() }
+        let window = try #require(view.window)
+        window.setFrame(NSRect(x: 240, y: 0, width: 1080, height: 1920), display: false)
+        #expect(!NSScreen.screens.contains { $0.frame.intersects(window.frame) })
+        #expect(window.frame.size == view.frame.size)
+    }
+
     @Test func nothingComesFromTheInternetOrFromOutsideTheFolder() async throws {
         try Data("secret".utf8).write(to: video.folder.deletingLastPathComponent().appending(path: "outside.txt"))
         try Data("a note".utf8).write(to: video.folder.appending(path: "files/note.txt"))
